@@ -1,0 +1,330 @@
+import type { OverlayState } from '../store/useSwitcherStore';
+
+export type OverlayBoxStyle = 'rounded' | 'bar' | 'none';
+export type OverlayPosition = 'bottom' | 'top';
+export type OverlayTextAlign = 'center' | 'left';
+
+export interface OverlayStyle {
+  fontFamily: string;
+  fontSizePx: number;
+  fontWeight: string; // e.g. '400', '700'
+  color: string;
+  backgroundColor: string; // box behind text, e.g. "rgba(0,0,0,0.55)"
+  paddingPx: number;
+  bottomMarginPx: number;
+  lineSpacingPx: number;
+  maxWidthRatio: number; // fraction of canvas width text box may occupy
+
+  boxStyle: OverlayBoxStyle; // 'rounded' pill/box, 'bar' full-width strip, 'none' no background
+  borderRadiusPx: number; // used when boxStyle === 'rounded'
+  position: OverlayPosition;
+  textAlign: OverlayTextAlign;
+  accentColor?: string; // left stripe for 'bar' style, underline for others
+  referenceColor: string;
+  uppercaseReference: boolean;
+  textShadow: boolean; // used mainly when boxStyle === 'none' so text stays legible
+}
+
+export const DEFAULT_OVERLAY_STYLE: OverlayStyle = {
+  fontFamily: '"Segoe UI", -apple-system, sans-serif',
+  fontSizePx: 42,
+  fontWeight: '600',
+  color: '#ffffff',
+  backgroundColor: 'rgba(0,0,0,0.55)',
+  paddingPx: 20,
+  bottomMarginPx: 60,
+  lineSpacingPx: 10,
+  maxWidthRatio: 0.85,
+  boxStyle: 'rounded',
+  borderRadiusPx: 10,
+  position: 'bottom',
+  textAlign: 'center',
+  referenceColor: 'rgba(255,255,255,0.75)',
+  uppercaseReference: false,
+  textShadow: false,
+};
+
+export type PipPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
+export interface PipStyle {
+  opacity: number; // 0-1, "faded" so it doesn't fight the primary source
+  sizeRatio: number; // fraction of canvas width the PiP box occupies
+  position: PipPosition;
+  marginPx: number;
+  borderColor: string;
+  borderWidthPx: number;
+}
+
+export const DEFAULT_PIP_STYLE: PipStyle = {
+  opacity: 0.75,
+  sizeRatio: 0.28,
+  position: 'bottom-right',
+  marginPx: 24,
+  borderColor: 'rgba(255,255,255,0.35)',
+  borderWidthPx: 2,
+};
+/** Both <video> and <img> work identically with canvas.drawImage - an MJPEG
+ * phone source renders as an <img> (the browser handles the multipart
+ * stream natively), while local/window sources use <video>. */
+export type MediaElement = HTMLVideoElement | HTMLImageElement;
+
+function isElementReady(el: MediaElement): boolean {
+  return el instanceof HTMLVideoElement ? el.readyState >= 2 : el.complete && el.naturalWidth > 0;
+}
+
+function elementWidth(el: MediaElement): number {
+  return el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth;
+}
+
+function elementHeight(el: MediaElement): number {
+  return el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;
+}
+
+/**
+ * Owns the output <canvas>, draws the active source's video frame each
+ * animation frame, then draws overlay text on top, and exposes
+ * canvas.captureStream() for recording / RTMP piping.
+ *
+ * Swapping the active source is just swapping which element this reads
+ * from - the output stream never restarts, matching how a hardware
+ * switcher cuts between inputs without dropping the program feed.
+ */
+export class Compositor {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private rafId: number | null = null;
+  private activeVideoEl: MediaElement | null = null;
+  private activeAudioTrack: MediaStreamTrack | null = null;
+  private pipVideoEl: MediaElement | null = null;
+  private pipStyle: PipStyle = DEFAULT_PIP_STYLE;
+  private pipEnabled = false;
+  private overlay: OverlayState = { visible: false, lines: [] };
+  private style: OverlayStyle = DEFAULT_OVERLAY_STYLE;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Could not get 2D context for compositor canvas');
+    this.ctx = ctx;
+  }
+
+  setActiveVideoElement(videoEl: MediaElement | null): void {
+    this.activeVideoEl = videoEl;
+  }
+
+  /** The audio track that should ride along with the composited video in
+   * captureOutputStream() - set from AudioEngine.getOutputTrack(). */
+  setActiveAudioTrack(track: MediaStreamTrack | null): void {
+    this.activeAudioTrack = track;
+  }
+
+  /** The secondary element drawn as a small, faded inset box on top
+   * of the primary frame - e.g. OBH Presenter's projected output shown as
+   * a corner PiP over a camera feed. Pass null to clear it. */
+  setPipVideoElement(videoEl: MediaElement | null): void {
+    this.pipVideoEl = videoEl;
+  }
+
+  setPipEnabled(enabled: boolean): void {
+    this.pipEnabled = enabled;
+  }
+
+  setPipStyle(style: Partial<PipStyle>): void {
+    this.pipStyle = { ...this.pipStyle, ...style };
+  }
+
+  setOverlay(overlay: OverlayState): void {
+    this.overlay = overlay;
+  }
+
+  setStyle(style: Partial<OverlayStyle>): void {
+    this.style = { ...this.style, ...style };
+  }
+
+  start(): void {
+    if (this.rafId !== null) return;
+    const draw = () => {
+      this.drawFrame();
+      this.rafId = requestAnimationFrame(draw);
+    };
+    this.rafId = requestAnimationFrame(draw);
+  }
+
+  stop(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  /**
+   * The composited output - feed this to MediaRecorder or an FFmpeg pipe.
+   * canvas.captureStream() only ever produces a video track, so the active
+   * audio track (from AudioEngine) is added in here explicitly - otherwise
+   * every recording/stream comes out silent regardless of camera/mic.
+   */
+  captureOutputStream(fps = 30): MediaStream {
+    const stream = this.canvas.captureStream(fps);
+    if (this.activeAudioTrack) {
+      stream.addTrack(this.activeAudioTrack);
+    }
+    return stream;
+  }
+
+  private drawFrame(): void {
+    const { ctx, canvas } = this;
+    const video = this.activeVideoEl;
+
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    if (video && isElementReady(video)) {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    } else {
+      this.drawNoSignal();
+    }
+
+    if (this.pipEnabled && this.pipVideoEl && isElementReady(this.pipVideoEl)) {
+      this.drawPip();
+    }
+
+    if (this.overlay.visible && this.overlay.lines.length > 0) {
+      this.drawOverlayText();
+    }
+  }
+
+  private drawPip(): void {
+    const { ctx, canvas } = this;
+    const s = this.pipStyle;
+    const video = this.pipVideoEl!;
+
+    const boxWidth = canvas.width * s.sizeRatio;
+    const videoAspect = elementWidth(video) / elementHeight(video) || 16 / 9;
+    const boxHeight = boxWidth / videoAspect;
+
+    let x: number;
+    let y: number;
+    switch (s.position) {
+      case 'top-left':
+        x = s.marginPx;
+        y = s.marginPx;
+        break;
+      case 'top-right':
+        x = canvas.width - boxWidth - s.marginPx;
+        y = s.marginPx;
+        break;
+      case 'bottom-left':
+        x = s.marginPx;
+        y = canvas.height - boxHeight - s.marginPx;
+        break;
+      case 'bottom-right':
+      default:
+        x = canvas.width - boxWidth - s.marginPx;
+        y = canvas.height - boxHeight - s.marginPx;
+        break;
+    }
+
+    ctx.save();
+    ctx.globalAlpha = s.opacity;
+    ctx.drawImage(video, x, y, boxWidth, boxHeight);
+    ctx.restore();
+
+    if (s.borderWidthPx > 0) {
+      ctx.strokeStyle = s.borderColor;
+      ctx.lineWidth = s.borderWidthPx;
+      ctx.strokeRect(x, y, boxWidth, boxHeight);
+    }
+  }
+
+  private drawNoSignal(): void {
+    const { ctx, canvas } = this;
+    ctx.fillStyle = '#666666';
+    ctx.font = '24px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('NO SIGNAL', canvas.width / 2, canvas.height / 2);
+  }
+
+  private drawOverlayText(): void {
+    const { ctx, canvas } = this;
+    const s = this.style;
+    const lines = this.overlay.lines;
+
+    ctx.font = `${s.fontWeight} ${s.fontSizePx}px ${s.fontFamily}`;
+    ctx.textBaseline = 'middle';
+
+    const lineHeight = s.fontSizePx + s.lineSpacingPx;
+    const textBlockHeight = lines.length * lineHeight;
+    const maxTextWidth = canvas.width * s.maxWidthRatio;
+    const isBar = s.boxStyle === 'bar';
+
+    const widestLine = Math.max(...lines.map((line) => ctx.measureText(line).width));
+    const boxWidth = isBar
+      ? canvas.width
+      : Math.min(widestLine + s.paddingPx * 2, maxTextWidth + s.paddingPx * 2);
+    const boxHeight = textBlockHeight + s.paddingPx * 2;
+    const boxX = isBar ? 0 : (canvas.width - boxWidth) / 2;
+    const boxY =
+      s.position === 'top'
+        ? s.bottomMarginPx
+        : canvas.height - s.bottomMarginPx - boxHeight;
+
+    // Background box.
+    if (s.boxStyle === 'rounded') {
+      this.roundedRect(boxX, boxY, boxWidth, boxHeight, s.borderRadiusPx);
+      ctx.fillStyle = s.backgroundColor;
+      ctx.fill();
+    } else if (s.boxStyle === 'bar') {
+      ctx.fillStyle = s.backgroundColor;
+      ctx.fillRect(boxX, boxY, boxWidth, boxHeight);
+      if (s.accentColor) {
+        ctx.fillStyle = s.accentColor;
+        ctx.fillRect(boxX, boxY, 6, boxHeight);
+      }
+    }
+    // boxStyle 'none' - skip background, rely on textShadow for legibility.
+
+    if (s.boxStyle === 'none' && s.textShadow) {
+      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 2;
+    }
+
+    const textX =
+      s.textAlign === 'left'
+        ? boxX + s.paddingPx + (isBar ? 16 : 0)
+        : canvas.width / 2;
+    ctx.textAlign = s.textAlign === 'left' ? 'left' : 'center';
+    ctx.fillStyle = s.color;
+
+    lines.forEach((line, i) => {
+      const y = boxY + s.paddingPx + i * lineHeight + lineHeight / 2;
+      ctx.fillText(line, textX, y, s.textAlign === 'left' ? maxTextWidth : maxTextWidth);
+    });
+
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+
+    if (this.overlay.reference) {
+      const refText = s.uppercaseReference
+        ? this.overlay.reference.toUpperCase()
+        : this.overlay.reference;
+      ctx.font = `${s.fontWeight} ${Math.round(s.fontSizePx * 0.42)}px ${s.fontFamily}`;
+      ctx.fillStyle = s.referenceColor;
+      const refY = s.position === 'top' ? boxY + boxHeight + 18 : boxY - 18;
+      ctx.fillText(refText, textX, refY, maxTextWidth);
+    }
+  }
+
+  private roundedRect(x: number, y: number, w: number, h: number, r: number): void {
+    const { ctx } = this;
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+  }
+}

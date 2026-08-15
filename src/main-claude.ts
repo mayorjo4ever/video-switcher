@@ -1,0 +1,151 @@
+import { app, BrowserWindow, ipcMain, dialog, desktopCapturer } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs';
+import started from 'electron-squirrel-startup';
+import { SignalingServer, type SignalMessage } from './main/signalingServer';
+import { LivestreamManager } from './main/livestreamManager';
+
+// Handle creating/removing shortcuts on Windows when installing/uninstalling.
+if (started) {
+  app.quit();
+}
+
+const signalingServer = new SignalingServer();
+const livestreamManager = new LivestreamManager();
+let mainWindow: BrowserWindow | null = null;
+
+const createWindow = () => {
+  // Create the browser window.
+  mainWindow = new BrowserWindow({
+    width: 800,
+    height: 600,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+    },
+  });
+
+  // and load the index.html of the app.
+  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
+    mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  } else {
+    mainWindow.loadFile(
+      path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
+    );
+  }
+
+  // Open the DevTools.
+  mainWindow.webContents.openDevTools();
+};
+
+// --- Pairing / signaling IPC -------------------------------------------
+// The renderer owns the actual WebRTC receiver (RTCPeerConnection only
+// exists in a browser context); this process just relays SDP/ICE messages
+// between that receiver and the phone's WebSocket connection.
+
+ipcMain.handle('pairing:start', async () => {
+  await signalingServer.start();
+  const code = signalingServer.createSession((msg: SignalMessage) => {
+    mainWindow?.webContents.send('pairing:signal', code, msg);
+  });
+  return {
+    ip: SignalingServer.getLocalIp(),
+    port: signalingServer.getPort(),
+    code,
+  };
+});
+
+ipcMain.on('pairing:send', (_event, code: string, msg: SignalMessage) => {
+  signalingServer.sendToSender(code, msg);
+});
+
+ipcMain.on('pairing:stop', (_event, code: string) => {
+  signalingServer.closeSession(code);
+});
+
+// --- Livestream (RTMP) IPC ----------------------------------------------
+// The renderer records the composited canvas output via MediaRecorder and
+// streams WebM chunks here over IPC; this process pipes them into FFmpeg,
+// which transcodes to FLV/H.264/AAC and pushes to the RTMP destination.
+
+livestreamManager.onStatusChange((msg) => {
+  mainWindow?.webContents.send('livestream:status', msg);
+});
+
+ipcMain.on('livestream:start', (_event, rtmpUrl: string) => {
+  livestreamManager.start(rtmpUrl);
+});
+
+ipcMain.on('livestream:chunk', (_event, chunk: ArrayBuffer) => {
+  livestreamManager.write(Buffer.from(chunk));
+});
+
+ipcMain.on('livestream:stop', () => {
+  livestreamManager.stop();
+});
+
+// --- Content library file import ----------------------------------------
+// Lets the user pick their real hymn/Bible JSON export from disk. Reading
+// happens here since the renderer has no direct filesystem access.
+
+ipcMain.handle('library:pick-file', async (_event, dialogTitle: string) => {
+  if (!mainWindow) return null;
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: dialogTitle,
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+    properties: ['openFile'],
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+
+  const filePath = result.filePaths[0];
+  const content = fs.readFileSync(filePath, 'utf-8');
+  return { path: filePath, content };
+});
+
+ipcMain.handle('library:read-file', async (_event, filePath: string) => {
+  try {
+    const content = fs.readFileSync(filePath, 'utf-8');
+    return { path: filePath, content };
+  } catch {
+    return null;
+  }
+});
+
+// --- Window capture -------------------------------------------------------
+// Lets the switcher treat any open application window (e.g. OBH Presenter's
+// projected output) as a video source, the same way OBS's "Window Capture"
+// works. The renderer polls this periodically to auto-detect matching
+// windows opening/closing, and to let the user pick any other window
+// manually.
+
+ipcMain.handle('window-capture:list', async () => {
+  const sources = await desktopCapturer.getSources({
+    types: ['window'],
+    thumbnailSize: { width: 0, height: 0 },
+  });
+  return sources.map((s) => ({ id: s.id, name: s.name }));
+});
+
+// This method will be called when Electron has finished
+// initialization and is ready to create browser windows.
+// Some APIs can only be used after this event occurs.
+app.on('ready', createWindow);
+
+// Quit when all windows are closed, except on macOS. There, it's common
+// for applications and their menu bar to stay active until the user quits
+// explicitly with Cmd + Q.
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+app.on('activate', () => {
+  // On OS X it's common to re-create a window in the app when the
+  // dock icon is clicked and there are no other windows open.
+  if (BrowserWindow.getAllWindows().length === 0) {
+    createWindow();
+  }
+});
+
+// In this file you can include the rest of your app's specific main process
+// code. You can also put them in separate files and import them here.

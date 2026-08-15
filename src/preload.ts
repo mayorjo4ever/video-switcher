@@ -1,0 +1,95 @@
+// See the Electron documentation for details on how to use preload scripts:
+// https://www.electronjs.org/docs/latest/tutorial/process-model#preload-scripts
+import { contextBridge, ipcRenderer } from 'electron';
+import type { SignalMessage } from './lib/signalTypes';
+
+export interface PairingSession {
+  ip: string | null;
+  port: number;
+  code: string;
+}
+
+export interface PairingBridge {
+  start: () => Promise<PairingSession>;
+  send: (code: string, msg: SignalMessage) => void;
+  stop: (code: string) => void;
+  onSignal: (cb: (code: string, msg: SignalMessage) => void) => () => void;
+}
+
+const pairingBridge: PairingBridge = {
+  start: () => ipcRenderer.invoke('pairing:start'),
+
+  send: (code, msg) => ipcRenderer.send('pairing:send', code, msg),
+
+  stop: (code) => ipcRenderer.send('pairing:stop', code),
+
+  onSignal: (cb) => {
+    const listener = (_event: unknown, code: string, msg: SignalMessage) => cb(code, msg);
+    ipcRenderer.on('pairing:signal', listener);
+    return () => ipcRenderer.removeListener('pairing:signal', listener);
+  },
+};
+
+contextBridge.exposeInMainWorld('pairing', pairingBridge);
+
+export type LivestreamStatus = 'idle' | 'starting' | 'live' | 'stopped' | 'error';
+
+export interface LivestreamStatusMessage {
+  status: LivestreamStatus;
+  message?: string;
+}
+
+export interface LivestreamBridge {
+  start: (rtmpUrl: string) => void;
+  sendChunk: (chunk: ArrayBuffer) => void;
+  stop: () => void;
+  onStatus: (cb: (msg: LivestreamStatusMessage) => void) => () => void;
+}
+
+const livestreamBridge: LivestreamBridge = {
+  start: (rtmpUrl) => ipcRenderer.send('livestream:start', rtmpUrl),
+
+  sendChunk: (chunk) => ipcRenderer.send('livestream:chunk', chunk),
+
+  stop: () => ipcRenderer.send('livestream:stop'),
+
+  onStatus: (cb) => {
+    const listener = (_event: unknown, msg: LivestreamStatusMessage) => cb(msg);
+    ipcRenderer.on('livestream:status', listener);
+    return () => ipcRenderer.removeListener('livestream:status', listener);
+  },
+};
+
+contextBridge.exposeInMainWorld('livestream', livestreamBridge);
+
+export interface PickedFile {
+  path: string;
+  content: string;
+}
+
+export interface LibraryBridge {
+  pickFile: (dialogTitle: string) => Promise<PickedFile | null>;
+  readFile: (filePath: string) => Promise<PickedFile | null>;
+}
+
+const libraryBridge: LibraryBridge = {
+  pickFile: (dialogTitle) => ipcRenderer.invoke('library:pick-file', dialogTitle),
+  readFile: (filePath) => ipcRenderer.invoke('library:read-file', filePath),
+};
+
+contextBridge.exposeInMainWorld('library', libraryBridge);
+
+export interface WindowCaptureSource {
+  id: string;
+  name: string;
+}
+
+export interface WindowCaptureBridge {
+  listSources: () => Promise<WindowCaptureSource[]>;
+}
+
+const windowCaptureBridge: WindowCaptureBridge = {
+  listSources: () => ipcRenderer.invoke('window-capture:list'),
+};
+
+contextBridge.exposeInMainWorld('windowCapture', windowCaptureBridge);
