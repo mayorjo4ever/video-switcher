@@ -10,6 +10,10 @@ if (started) {
   app.quit();
 }
 
+// On Windows, Chromium also stops painting a window that another window
+// covers. Keep the output live - see backgroundThrottling below.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 const signalingServer = SignalingServer.getInstance();
 const livestreamManager = new LivestreamManager();
 let mainWindow: BrowserWindow | null = null;
@@ -21,6 +25,10 @@ const createWindow = () => {
     height: 600,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      // The output canvas is drawn in this window. By default Chromium stops
+      // drawing once the window is covered or minimised, which would freeze
+      // the recording and livestream whenever another window is in front.
+      backgroundThrottling: false,
     },
   });
 
