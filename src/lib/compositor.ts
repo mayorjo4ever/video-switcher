@@ -94,7 +94,7 @@ export class Compositor {
   private ctx: CanvasRenderingContext2D;
   private rafId: number | null = null;
   private activeVideoEl: MediaElement | null = null;
-  private activeAudioTrack: MediaStreamTrack | null = null;
+  private audioTrack: MediaStreamTrack | null = null;
   private pipVideoEl: MediaElement | null = null;
   private pipStyle: PipStyle = DEFAULT_PIP_STYLE;
   private pipEnabled = false;
@@ -112,10 +112,10 @@ export class Compositor {
     this.activeVideoEl = videoEl;
   }
 
-  /** The audio track that should ride along with the composited video in
-   * captureOutputStream() - set from AudioEngine.getOutputTrack(). */
-  setActiveAudioTrack(track: MediaStreamTrack | null): void {
-    this.activeAudioTrack = track;
+  /** The track that rides along with the composited video - the constant
+   * AudioEngine.getOutputTrack(), whichever mic is selected. */
+  setAudioTrack(track: MediaStreamTrack): void {
+    this.audioTrack = track;
   }
 
   /** The secondary element drawn as a small, faded inset box on top
@@ -159,14 +159,14 @@ export class Compositor {
 
   /**
    * The composited output - feed this to MediaRecorder or an FFmpeg pipe.
-   * canvas.captureStream() only ever produces a video track, so the active
+   * canvas.captureStream() only ever produces a video track, so the
    * audio track (from AudioEngine) is added in here explicitly - otherwise
    * every recording/stream comes out silent regardless of camera/mic.
    */
   captureOutputStream(fps = 30): MediaStream {
     const stream = this.canvas.captureStream(fps);
-    if (this.activeAudioTrack) {
-      stream.addTrack(this.activeAudioTrack);
+    if (this.audioTrack) {
+      stream.addTrack(this.audioTrack);
     }
     return stream;
   }
@@ -179,7 +179,18 @@ export class Compositor {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     if (video && isElementReady(video)) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      // Fit inside the output without stretching - a phone held upright gets
+      // black bars at the sides.
+      const w = elementWidth(video);
+      const h = elementHeight(video);
+      const scale = Math.min(canvas.width / w, canvas.height / h);
+      ctx.drawImage(
+        video,
+        (canvas.width - w * scale) / 2,
+        (canvas.height - h * scale) / 2,
+        w * scale,
+        h * scale,
+      );
     } else {
       this.drawNoSignal();
     }
@@ -188,7 +199,9 @@ export class Compositor {
       this.drawPip();
     }
 
-    if (this.overlay.visible && this.overlay.lines.length > 0) {
+    if (this.overlay.visible && this.overlay.layout === 'title') {
+      this.drawTitleFrame();
+    } else if (this.overlay.visible && this.overlay.lines.length > 0) {
       this.drawOverlayText();
     }
   }
@@ -248,14 +261,13 @@ export class Compositor {
   private drawOverlayText(): void {
     const { ctx, canvas } = this;
     const s = this.style;
-    const lines = this.overlay.lines;
-
     ctx.font = `${s.fontWeight} ${s.fontSizePx}px ${s.fontFamily}`;
     ctx.textBaseline = 'middle';
 
     const lineHeight = s.fontSizePx + s.lineSpacingPx;
-    const textBlockHeight = lines.length * lineHeight;
     const maxTextWidth = canvas.width * s.maxWidthRatio;
+    const lines = this.wrap(this.overlay.lines, maxTextWidth);
+    const textBlockHeight = lines.length * lineHeight;
     const isBar = s.boxStyle === 'bar';
 
     const widestLine = Math.max(...lines.map((line) => ctx.measureText(line).width));
@@ -299,7 +311,7 @@ export class Compositor {
 
     lines.forEach((line, i) => {
       const y = boxY + s.paddingPx + i * lineHeight + lineHeight / 2;
-      ctx.fillText(line, textX, y, s.textAlign === 'left' ? maxTextWidth : maxTextWidth);
+      ctx.fillText(line, textX, y, maxTextWidth);
     });
 
     ctx.shadowBlur = 0;
@@ -314,6 +326,72 @@ export class Compositor {
       const refY = s.position === 'top' ? boxY + boxHeight + 18 : boxY - 18;
       ctx.fillText(refText, textX, refY, maxTextWidth);
     }
+  }
+
+  /** Full-width frame along the bottom edge: a large title with smaller
+   * information lines under it, in the selected theme's colors. */
+  private drawTitleFrame(): void {
+    const { ctx, canvas } = this;
+    const s = this.style;
+    const accent = s.accentColor ?? s.referenceColor;
+    const marginX = 48;
+    const paddingY = 22;
+    const maxWidth = canvas.width - marginX * 2;
+    const titleFont = `700 44px ${s.fontFamily}`;
+    const infoFont = `400 27px ${s.fontFamily}`;
+    const titleLineHeight = 54;
+    const infoLineHeight = 36;
+
+    ctx.font = titleFont;
+    const title = this.wrap(this.overlay.reference ? [this.overlay.reference] : [], maxWidth);
+    ctx.font = infoFont;
+    const info = this.wrap(this.overlay.lines, maxWidth);
+
+    const height = paddingY * 2 + title.length * titleLineHeight + info.length * infoLineHeight;
+    const top = canvas.height - height;
+
+    // Themes without a box still need one here - the frame is the point.
+    ctx.fillStyle = s.boxStyle === 'none' ? 'rgba(0,0,0,0.6)' : s.backgroundColor;
+    ctx.fillRect(0, top, canvas.width, height);
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, top, canvas.width, 5);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    let y = top + paddingY;
+
+    ctx.font = titleFont;
+    ctx.fillStyle = s.color;
+    for (const line of title) {
+      ctx.fillText(line, marginX, y + titleLineHeight / 2, maxWidth);
+      y += titleLineHeight;
+    }
+    ctx.font = infoFont;
+    ctx.globalAlpha = 0.88;
+    for (const line of info) {
+      ctx.fillText(line, marginX, y + infoLineHeight / 2, maxWidth);
+      y += infoLineHeight;
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Breaks lines wider than maxWidth at spaces, using the current font. */
+  private wrap(lines: string[], maxWidth: number): string[] {
+    const out: string[] = [];
+    for (const line of lines) {
+      let current = '';
+      for (const word of line.split(' ')) {
+        const candidate = current ? `${current} ${word}` : word;
+        if (current && this.ctx.measureText(candidate).width > maxWidth) {
+          out.push(current);
+          current = word;
+        } else {
+          current = candidate;
+        }
+      }
+      out.push(current);
+    }
+    return out;
   }
 
   private roundedRect(x: number, y: number, w: number, h: number, r: number): void {

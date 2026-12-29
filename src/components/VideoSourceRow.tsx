@@ -5,6 +5,7 @@ import {
   primeDevicePermissions,
   watchDeviceChanges,
 } from '../lib/localSources';
+import { removePhone } from '../lib/phoneSessions';
 import { ShelfRow } from './ShelfRow';
 import { PairingModal } from './PairingModal';
 import { WindowPickerModal } from './WindowPickerModal';
@@ -77,7 +78,9 @@ export function VideoSourceRow() {
               tabIndex={0}
               className={`shelf-tile shelf-tile--video${isActive ? ' shelf-tile--active' : ''}`}
               onClick={() => setActiveSource(source.id)}
-              onKeyDown={(e) => e.key === 'Enter' && setActiveSource(source.id)}
+              onKeyDown={(e) =>
+                e.key === 'Enter' && e.target === e.currentTarget && setActiveSource(source.id)
+              }
             >
               {isActive && <span className="shelf-tile__badge">LIVE</span>}
               <button
@@ -94,6 +97,21 @@ export function VideoSourceRow() {
                 {iconFor(source.kind)}
               </span>
               <span className="shelf-tile__label">{source.label}</span>
+              {source.kind === 'network' && (
+                <>
+                  {!source.connected && <span className="shelf-tile__warning">Reconnecting…</span>}
+                  <button
+                    className="shelf-tile__disconnect"
+                    title="Disconnect this phone"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removePhone(source.id);
+                    }}
+                  >
+                    Disconnect
+                  </button>
+                </>
+              )}
             </div>
           );
         })}

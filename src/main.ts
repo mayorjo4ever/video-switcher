@@ -1,8 +1,9 @@
-import { app, BrowserWindow, ipcMain, dialog, desktopCapturer } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, desktopCapturer, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import started from 'electron-squirrel-startup';
 import { SignalingServer, type SignalMessage } from './main/signalingServer';
+import { RecordingManager } from './main/recordingManager';
 import { LivestreamManager } from './main/livestreamManager';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
@@ -12,17 +13,24 @@ if (started) {
 
 // On Windows, Chromium also stops painting a window that another window
 // covers. Keep the output live - see backgroundThrottling below.
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+//
+// The second one makes WebRTC offer this PC's real network address instead of
+// a hidden ".local" name, which Android phones often cannot look up.
+app.commandLine.appendSwitch(
+  'disable-features',
+  'CalculateNativeWinOcclusion,WebRtcHideLocalIpsWithMdns',
+);
 
 const signalingServer = SignalingServer.getInstance();
 const livestreamManager = new LivestreamManager();
+const recordingManager = new RecordingManager();
 let mainWindow: BrowserWindow | null = null;
 
 const createWindow = () => {
   // Create the browser window.
   mainWindow = new BrowserWindow({
-    width: 800,
-    height: 600,
+    width: 1280,
+    height: 860,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       // The output canvas is drawn in this window. By default Chromium stops
@@ -41,8 +49,20 @@ const createWindow = () => {
     );
   }
 
-  // Open the DevTools.
-  mainWindow.webContents.openDevTools();
+  // Closing the window would cut a recording short, so ask first.
+  const win = mainWindow;
+  win.on('close', (event) => {
+    if (!recordingManager.isRecording) return;
+    event.preventDefault();
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      message: 'A recording is still running.',
+      buttons: ['Keep recording', 'Save and close'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (choice === 1) recordingManager.stop().finally(() => win.destroy());
+  });
 };
 
 // --- Pairing / signaling IPC -------------------------------------------
@@ -68,6 +88,23 @@ ipcMain.on('pairing:send', (_event, code: string, msg: SignalMessage) => {
 
 ipcMain.on('pairing:stop', (_event, code: string) => {
   signalingServer.closeSession(code);
+});
+
+// --- Recording IPC -------------------------------------------------------
+// The renderer sends the recording here piece by piece and it goes straight
+// to disk, so a long service doesn't fill up memory and a crash doesn't lose
+// what was already recorded.
+
+ipcMain.handle('recording:start', () => recordingManager.start());
+
+ipcMain.handle('recording:chunk', (_event, chunk: ArrayBuffer) =>
+  recordingManager.write(Buffer.from(chunk)),
+);
+
+ipcMain.handle('recording:stop', () => recordingManager.stop());
+
+ipcMain.on('recording:reveal', () => {
+  if (recordingManager.lastSavedPath) shell.showItemInFolder(recordingManager.lastSavedPath);
 });
 
 // --- Livestream (RTMP) IPC ----------------------------------------------

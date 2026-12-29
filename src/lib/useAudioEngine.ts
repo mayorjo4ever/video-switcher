@@ -11,13 +11,14 @@ import type { Compositor } from '../lib/compositor';
  * independent of which camera is active.
  */
 export function useAudioEngine(compositor: Compositor | null): AudioEngine | null {
-  const engineRef = useRef<AudioEngine | null>(null);
   const [engine, setEngine] = useState<AudioEngine | null>(null);
-  const currentStreamRef = useRef<MediaStream | null>(null);
-  const currentStreamOwnedRef = useRef(false);
+  const ownedStreamRef = useRef<MediaStream | null>(null);
 
   const activeAudioSourceId = useSwitcherStore((s) => s.activeAudioSourceId);
-  const audioSources = useSwitcherStore((s) => s.audioSources);
+  // Changes when a phone reconnects with a new stream under the same id.
+  const activeEpoch = useSwitcherStore(
+    (s) => s.audioSources.find((a) => a.id === s.activeAudioSourceId)?.epoch ?? 0,
+  );
   const audioMuted = useSwitcherStore((s) => s.audioMuted);
   const setAudioLevel = useSwitcherStore((s) => s.setAudioLevel);
 
@@ -25,63 +26,56 @@ export function useAudioEngine(compositor: Compositor | null): AudioEngine | nul
   useEffect(() => {
     const audioEngine = new AudioEngine();
     audioEngine.onLevelChange((level) => setAudioLevel(level));
-    engineRef.current = audioEngine;
     setEngine(audioEngine);
     return () => audioEngine.dispose();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Swap streams when the selected audio source changes.
   useEffect(() => {
-    const source = audioSources.find((s) => s.id === activeAudioSourceId);
-    const engine = engineRef.current;
+    if (engine) compositor?.setAudioTrack(engine.getOutputTrack());
+  }, [engine, compositor]);
+
+  // Swap inputs when the selected audio source changes.
+  useEffect(() => {
     if (!engine) return;
-
-    if (!source) {
-      if (currentStreamOwnedRef.current) stopStream(currentStreamRef.current);
-      currentStreamRef.current = null;
-      engine.setStream(null);
-      compositor?.setActiveAudioTrack(null);
-      return;
-    }
-
+    const source = useSwitcherStore
+      .getState()
+      .audioSources.find((s) => s.id === activeAudioSourceId);
     let cancelled = false;
 
-    (async () => {
-      let newStream: MediaStream | null = null;
-      let ownedByUs = false;
+    const use = (stream: MediaStream | null, owned: boolean) => {
+      engine.setStream(stream);
+      stopStream(ownedStreamRef.current);
+      ownedStreamRef.current = owned ? stream : null;
+    };
 
-      if (source.kind === 'local') {
-        newStream = await getLocalAudioStream(source.id);
-        ownedByUs = true;
-      } else {
-        // Phone mic stream - owned by NetworkReceiver's lifecycle, borrowed here.
-        newStream = getNetworkStream(source.id);
-      }
-
-      if (!newStream) return;
-
-      if (cancelled) {
-        if (ownedByUs) stopStream(newStream);
-        return;
-      }
-
-      if (currentStreamOwnedRef.current) stopStream(currentStreamRef.current);
-      currentStreamRef.current = newStream;
-      currentStreamOwnedRef.current = ownedByUs;
-      engine.setStream(newStream);
-      compositor?.setActiveAudioTrack(engine.getOutputTrack());
-    })();
+    if (!source) {
+      use(null, false);
+    } else if (source.kind === 'local') {
+      getLocalAudioStream(source.id).then(
+        (stream) => {
+          if (cancelled) stopStream(stream);
+          else use(stream, true);
+        },
+        (err) => {
+          console.warn(`Could not open microphone "${source.label}":`, err);
+          if (!cancelled) use(null, false);
+        },
+      );
+    } else {
+      // Phone mic stream - owned by phoneSessions, borrowed here.
+      use(getNetworkStream(source.id), false);
+    }
 
     return () => {
       cancelled = true;
     };
-  }, [activeAudioSourceId, audioSources, compositor]);
+  }, [activeAudioSourceId, activeEpoch, engine]);
 
   // Keep mute state in sync.
   useEffect(() => {
-    engineRef.current?.setMuted(audioMuted);
-  }, [audioMuted]);
+    engine?.setMuted(audioMuted);
+  }, [audioMuted, engine]);
 
   return engine;
 }

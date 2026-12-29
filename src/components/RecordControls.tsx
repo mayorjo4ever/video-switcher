@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { OutputRecorder } from '../lib/recorder';
 import type { Compositor } from '../lib/compositor';
 
@@ -6,44 +6,84 @@ interface RecordControlsProps {
   compositor: Compositor | null;
 }
 
+type RecordState = 'idle' | 'starting' | 'recording' | 'saving';
+
+function formatElapsed(seconds: number): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(Math.floor(seconds / 3600))}:${p(Math.floor(seconds / 60) % 60)}:${p(seconds % 60)}`;
+}
+
 export function RecordControls({ compositor }: RecordControlsProps) {
   const recorderRef = useRef<OutputRecorder | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
+  const [state, setState] = useState<RecordState>('idle');
+  const [elapsed, setElapsed] = useState(0);
+  const [savedPath, setSavedPath] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const start = () => {
-    if (!compositor) return;
-    const stream = compositor.captureOutputStream(30);
-    const recorder = new OutputRecorder();
-    recorder.start(stream);
-    recorderRef.current = recorder;
-    setIsRecording(true);
-  };
+  useEffect(() => {
+    if (state !== 'recording') return;
+    const startedAt = Date.now();
+    setElapsed(0);
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 500);
+    return () => clearInterval(timer);
+  }, [state]);
 
   const stop = async () => {
     const recorder = recorderRef.current;
     if (!recorder) return;
-    const blob = await recorder.stop();
-    setIsRecording(false);
+    recorderRef.current = null; // a second click or failure must not stop twice
+    setState('saving');
+    try {
+      setSavedPath(await recorder.stop());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+    setState('idle');
+  };
 
-    // Hand off to the main process to save via a native "Save As" dialog.
-    // (IPC channel + main-process handler to be wired up next.)
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `recording-${Date.now()}.webm`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const start = async () => {
+    if (!compositor) return;
+    setState('starting');
+    setSavedPath(null);
+    setError(null);
+    const recorder = new OutputRecorder();
+    recorderRef.current = recorder;
+    try {
+      await recorder.start(compositor.captureOutputStream(30), (err) => {
+        setError(`Recording stopped: ${err.message}`);
+        stop();
+      });
+      setState('recording');
+    } catch (err) {
+      recorderRef.current = null;
+      setError(err instanceof Error ? err.message : String(err));
+      setState('idle');
+    }
   };
 
   return (
     <div className="record-controls">
-      {!isRecording ? (
-        <button className="record-controls__start" onClick={start} disabled={!compositor}>
-          ● Start Recording
+      {error && <span className="record-controls__error">{error}</span>}
+      {savedPath && (
+        <button
+          className="record-controls__saved"
+          title={savedPath}
+          onClick={() => window.recording.revealLast()}
+        >
+          Saved · Show in folder
+        </button>
+      )}
+      {state === 'recording' ? (
+        <button className="record-controls__stop" onClick={stop}>
+          ■ Stop Recording · {formatElapsed(elapsed)}
         </button>
       ) : (
-        <button className="record-controls__stop" onClick={stop}>
-          ■ Stop Recording
+        <button
+          className="record-controls__start"
+          onClick={start}
+          disabled={!compositor || state !== 'idle'}
+        >
+          {state === 'saving' ? 'Saving…' : '● Start Recording'}
         </button>
       )}
     </div>

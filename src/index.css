@@ -197,7 +197,7 @@ body {
 .shelf-tile__body {
   width: 100%;
   height: 100%;
-  padding: 10px 8px;
+  padding: 28px 8px 10px;
   background: transparent;
   border: none;
   color: inherit;
@@ -240,6 +240,30 @@ body {
   z-index: 1;
 }
 
+.shelf-tile__edit {
+  right: 26px;
+}
+
+.shelf-tile__badge--left {
+  right: auto;
+  left: 6px;
+}
+
+.shelf-tile__warning {
+  font-size: 10px;
+  color: #ffb74d;
+}
+
+.shelf-tile__disconnect {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #444;
+  background: #262626;
+  color: #ccc;
+  font-size: 10px;
+  cursor: pointer;
+}
+
 .shelf-tile--new {
   border-style: dashed;
   color: #888;
@@ -277,6 +301,18 @@ body {
   color: #eaeaea;
   cursor: pointer;
   font-size: 12px;
+}
+
+.record-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.record-controls__error {
+  font-size: 12px;
+  color: #e57373;
+  max-width: 320px;
 }
 
 .record-controls button {
