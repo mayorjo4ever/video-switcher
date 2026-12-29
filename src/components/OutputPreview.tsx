@@ -37,9 +37,9 @@ export function OutputPreview({ onCompositorReady }: OutputPreviewProps) {
     compositorRef.current?.setOverlay(overlay);
   }, [overlay]);
 
-  // Apply the selected overlay theme's visual style (font, box, position, etc).
+  // Apply the selected overlay theme's visual style (font, frame, colors).
   useEffect(() => {
-    compositorRef.current?.setStyle(getThemeById(activeThemeId).style);
+    compositorRef.current?.setOverlayStyle(getThemeById(activeThemeId).style);
   }, [activeThemeId]);
 
   // Keep the PiP box's look (opacity/size/position) and on/off state in
