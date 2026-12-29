@@ -37,8 +37,13 @@ jobs:
         shell: pwsh
         run: |
           Start-Process "release/Video Switcher Setup.exe" -ArgumentList "--silent" -Wait
-          $exe = "$env:LOCALAPPDATA\video-switcher\Video Switcher.exe"
-          node .github/scripts/check-windows-app.mjs $exe installed.png
+          $dir = "$env:LOCALAPPDATA\video_switcher"
+          Get-Content "$dir\*.log", "$env:LOCALAPPDATA\SquirrelTemp\*.log" -ErrorAction SilentlyContinue
+          # The installer opens the app itself; close that copy first.
+          Start-Sleep 5
+          Get-Process "Video Switcher" -ErrorAction SilentlyContinue | Stop-Process -Force
+          $exe = Get-ChildItem "$dir\app-*\Video Switcher.exe" | Select-Object -First 1
+          node .github/scripts/check-windows-app.mjs $exe.FullName installed.png
       - name: Open the app without installing
         shell: pwsh
         run: |
