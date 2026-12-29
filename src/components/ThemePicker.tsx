@@ -14,7 +14,7 @@ export function ThemePicker() {
           <button
             key={theme.id}
             className={`theme-picker__swatch${isActive ? ' theme-picker__swatch--active' : ''}`}
-            style={{ backgroundColor: theme.swatch }}
+            style={{ background: theme.swatch }}
             title={theme.name}
             onClick={() => setActiveThemeId(theme.id)}
           />
