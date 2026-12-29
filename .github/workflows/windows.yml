@@ -50,6 +50,22 @@ jobs:
           Expand-Archive "release/Video Switcher (no install).zip" "$env:RUNNER_TEMP\portable"
           $exe = Get-ChildItem "$env:RUNNER_TEMP\portable" -Recurse -Filter "Video Switcher.exe" | Select-Object -First 1
           node .github/scripts/check-windows-app.mjs $exe.FullName portable.png
+      - name: Probe
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($w in @(@('Only Believe - Projector','Normal'),@('Full screen one','Maximized'),@('Minimised one','Minimized'))) {
+            Start-Process powershell -ArgumentList "-ExecutionPolicy Bypass -File .github/scripts/test-window.ps1 -Title `"$($w[0])`" -State $($w[1])"
+          }
+          Start-Sleep 8
+          Get-Process | Where-Object MainWindowTitle | Select-Object Name, MainWindowTitle | Format-Table | Out-String
+          $dir = "$env:LOCALAPPDATA\video_switcher"
+          $inst = (Get-ChildItem "$dir\app-*\Video Switcher.exe" | Select-Object -First 1).FullName
+          node .github/scripts/probe.mjs installed $inst
+          node .github/scripts/probe.mjs stub "$dir\Video Switcher.exe"
+          $port = (Get-ChildItem "$env:RUNNER_TEMP\portable" -Recurse -Filter "Video Switcher.exe" | Select-Object -First 1).FullName
+          node .github/scripts/probe.mjs portable $port
+          node .github/scripts/probe.mjs unpackaged node_modules\electron\dist\electron.exe .
       - uses: actions/upload-artifact@v4
         if: always()
         with:
