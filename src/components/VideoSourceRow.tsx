@@ -10,6 +10,7 @@ import { ShelfRow } from './ShelfRow';
 import { PairingModal } from './PairingModal';
 import { WindowPickerModal } from './WindowPickerModal';
 import { PipControls } from './PipControls';
+import { LayerControls } from './LayerControls';
 
 export function VideoSourceRow() {
   const sources = useSwitcherStore((s) => s.sources);
@@ -18,6 +19,8 @@ export function VideoSourceRow() {
   const setActiveSource = useSwitcherStore((s) => s.setActiveSource);
   const pip = useSwitcherStore((s) => s.pip);
   const togglePipSource = useSwitcherStore((s) => s.togglePipSource);
+  const layer = useSwitcherStore((s) => s.layer);
+  const toggleLayerSource = useSwitcherStore((s) => s.toggleLayerSource);
   const [permissionNeeded, setPermissionNeeded] = useState(true);
   const [pairingOpen, setPairingOpen] = useState(false);
   const [windowPickerOpen, setWindowPickerOpen] = useState(false);
@@ -58,6 +61,7 @@ export function VideoSourceRow() {
         title="Video Sources"
         actions={
           <>
+            <LayerControls />
             <PipControls />
             {permissionNeeded && (
               <button className="shelf-row__action" onClick={requestAccess}>
@@ -71,6 +75,7 @@ export function VideoSourceRow() {
         {sources.map((source) => {
           const isActive = source.id === activeSourceId;
           const isPip = pip.enabled && pip.sourceId === source.id;
+          const isLayer = layer.enabled && layer.sourceId === source.id;
           return (
             <div
               key={source.id}
@@ -92,6 +97,16 @@ export function VideoSourceRow() {
                 }}
               >
                 PiP
+              </button>
+              <button
+                className={`shelf-tile__pip-toggle shelf-tile__layer-toggle${isLayer ? ' shelf-tile__pip-toggle--active' : ''}`}
+                title={isLayer ? 'Take off the live video' : 'Show over the live video'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleLayerSource(source.id);
+                }}
+              >
+                Over
               </button>
               <span className="shelf-tile__icon" aria-hidden>
                 {iconFor(source.kind)}

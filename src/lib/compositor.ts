@@ -1,4 +1,5 @@
-import type { OverlayState } from '../store/useSwitcherStore';
+import type { LayerStyle, OverlayState } from '../store/useSwitcherStore';
+import { LayerRenderer } from './layerRenderer';
 
 export type OverlayBoxStyle = 'rounded' | 'bar' | 'none';
 export type OverlayPosition = 'bottom' | 'top';
@@ -98,6 +99,9 @@ export class Compositor {
   private pipVideoEl: MediaElement | null = null;
   private pipStyle: PipStyle = DEFAULT_PIP_STYLE;
   private pipEnabled = false;
+  private layerVideoEl: HTMLVideoElement | null = null;
+  private layerStyle: LayerStyle | null = null; // null = hidden
+  private layerRenderer: LayerRenderer;
   private overlay: OverlayState = { visible: false, lines: [] };
   private style: OverlayStyle = DEFAULT_OVERLAY_STYLE;
 
@@ -106,6 +110,7 @@ export class Compositor {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Could not get 2D context for compositor canvas');
     this.ctx = ctx;
+    this.layerRenderer = new LayerRenderer(canvas.width, canvas.height);
   }
 
   setActiveVideoElement(videoEl: MediaElement | null): void {
@@ -131,6 +136,16 @@ export class Compositor {
 
   setPipStyle(style: Partial<PipStyle>): void {
     this.pipStyle = { ...this.pipStyle, ...style };
+  }
+
+  /** The element drawn over the whole picture, e.g. the verse screen. */
+  setLayerVideoElement(videoEl: HTMLVideoElement | null): void {
+    this.layerVideoEl = videoEl;
+  }
+
+  /** Pass null to hide the layer. */
+  setLayerStyle(style: LayerStyle | null): void {
+    this.layerStyle = style;
   }
 
   setOverlay(overlay: OverlayState): void {
@@ -193,6 +208,11 @@ export class Compositor {
       );
     } else {
       this.drawNoSignal();
+    }
+
+    const layerEl = this.layerVideoEl;
+    if (this.layerStyle && layerEl && isElementReady(layerEl)) {
+      this.layerRenderer.draw(ctx, layerEl, this.layerStyle);
     }
 
     if (this.pipEnabled && this.pipVideoEl && isElementReady(this.pipVideoEl)) {

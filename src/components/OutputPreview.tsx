@@ -16,6 +16,10 @@ export function OutputPreview({ onCompositorReady }: OutputPreviewProps) {
   const overlay = useSwitcherStore((s) => s.overlay);
   const activeThemeId = useSwitcherStore((s) => s.activeThemeId);
   const pip = useSwitcherStore((s) => s.pip);
+  const layer = useSwitcherStore((s) => s.layer);
+  const layerStyle = useSwitcherStore((s) => s.layerStyle);
+  // A source laid over itself would only show everything twice.
+  const layerVisible = layer.enabled && layer.sourceId !== activeSourceId;
 
   // Set up compositor once.
   useEffect(() => {
@@ -49,8 +53,13 @@ export function OutputPreview({ onCompositorReady }: OutputPreviewProps) {
     });
   }, [pip.enabled, pip.opacity, pip.sizeRatio, pip.position]);
 
+  useEffect(() => {
+    compositorRef.current?.setLayerStyle(layerVisible ? layerStyle : null);
+  }, [layerVisible, layerStyle]);
+
   useSourceElement(activeSourceId, (el) => compositorRef.current?.setActiveVideoElement(el));
   useSourceElement(pip.sourceId, (el) => compositorRef.current?.setPipVideoElement(el));
+  useSourceElement(layer.sourceId, (el) => compositorRef.current?.setLayerVideoElement(el));
 
   return (
     <div className="output-preview">

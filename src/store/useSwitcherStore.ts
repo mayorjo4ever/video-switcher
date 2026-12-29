@@ -13,6 +13,31 @@ export interface PipState {
   position: PipPosition;
 }
 
+export type LayerPosition = 'top' | 'middle' | 'bottom';
+
+/** How the source shown over the live video looks. */
+export interface LayerStyle {
+  /** 'words' drops the dark background and keeps the bright text; 'whole'
+   * shows the full window, faded. */
+  mode: 'words' | 'whole';
+  opacity: number; // 0-1
+  shade: number; // 0-1, how dark the camera gets right behind the words
+  cutoff: number; // 0-1, brightness up to which the background is removed
+  sizeRatio: number; // 1 = fills the output
+  position: LayerPosition; // only matters when sizeRatio < 1
+  trimTop: number; // fraction cut off the top, to hide a window's title bar
+}
+
+const DEFAULT_LAYER_STYLE: LayerStyle = {
+  mode: 'words',
+  opacity: 1,
+  shade: 0.7,
+  cutoff: 0.06,
+  sizeRatio: 1,
+  position: 'bottom',
+  trimTop: 0,
+};
+
 export interface VideoSource {
   id: string; // deviceId for local, peerId/url for network
   kind: SourceKind;
@@ -71,6 +96,11 @@ interface SwitcherState {
 
   pip: PipState;
 
+  /** The source shown over the whole live picture, e.g. Bible verses. It
+   * stays open while hidden so it comes back at once. */
+  layer: { enabled: boolean; sourceId: string | null };
+  layerStyle: LayerStyle;
+
   setSources: (sources: VideoSource[]) => void;
   upsertSource: (source: VideoSource) => void;
   removeSource: (id: string) => void;
@@ -105,6 +135,11 @@ interface SwitcherState {
   /** Clicking the PiP toggle on an already-PiP'd source turns it off;
    * clicking another source's toggle switches PiP to that one instead. */
   togglePipSource: (sourceId: string) => void;
+
+  setLayerEnabled: (enabled: boolean) => void;
+  setLayerStyle: (style: Partial<LayerStyle>) => void;
+  /** Shows a source over the live video, or hides it if it is showing. */
+  toggleLayerSource: (sourceId: string) => void;
 }
 
 const SAVED_OVERLAYS_KEY = 'switcher.overlays.v1';
@@ -119,6 +154,17 @@ function loadSavedOverlays(): { presets: OverlayPreset[]; themeId: string } {
     };
   } catch {
     return { presets: [], themeId: DEFAULT_THEME_ID };
+  }
+}
+
+const SAVED_LAYER_STYLE_KEY = 'switcher.layerStyle.v1';
+
+function loadSavedLayerStyle(): LayerStyle {
+  try {
+    const data = JSON.parse(localStorage.getItem(SAVED_LAYER_STYLE_KEY) ?? '{}');
+    return { ...DEFAULT_LAYER_STYLE, ...data };
+  } catch {
+    return DEFAULT_LAYER_STYLE;
   }
 }
 
@@ -158,6 +204,9 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
     position: 'bottom-right',
   },
 
+  layer: { enabled: false, sourceId: null },
+  layerStyle: loadSavedLayerStyle(),
+
   setSources: (sources) =>
     set((state) => ({
       sources,
@@ -192,6 +241,7 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
       sources: state.sources.filter((s) => s.id !== id),
       activeSourceId: state.activeSourceId === id ? null : state.activeSourceId,
       pip: state.pip.sourceId === id ? { ...state.pip, enabled: false, sourceId: null } : state.pip,
+      layer: state.layer.sourceId === id ? { enabled: false, sourceId: null } : state.layer,
     })),
 
   setActiveSource: (id) => set({ activeSourceId: id }),
@@ -312,6 +362,15 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
       set({ pip: { ...state.pip, enabled: true, sourceId } });
     }
   },
+
+  setLayerEnabled: (enabled) => set((state) => ({ layer: { ...state.layer, enabled } })),
+
+  setLayerStyle: (style) => set((state) => ({ layerStyle: { ...state.layerStyle, ...style } })),
+
+  toggleLayerSource: (sourceId) =>
+    set(({ layer }) => ({
+      layer: { sourceId, enabled: !(layer.enabled && layer.sourceId === sourceId) },
+    })),
 }));
 
 useSwitcherStore.subscribe((state, prev) => {
@@ -322,4 +381,9 @@ useSwitcherStore.subscribe((state, prev) => {
     SAVED_OVERLAYS_KEY,
     JSON.stringify({ presets: state.overlayPresets, themeId: state.activeThemeId }),
   );
+});
+
+useSwitcherStore.subscribe((state, prev) => {
+  if (state.layerStyle === prev.layerStyle) return;
+  localStorage.setItem(SAVED_LAYER_STYLE_KEY, JSON.stringify(state.layerStyle));
 });
