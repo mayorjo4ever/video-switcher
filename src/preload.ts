@@ -110,3 +110,14 @@ const windowCaptureBridge: WindowCaptureBridge = {
 };
 
 contextBridge.exposeInMainWorld('windowCapture', windowCaptureBridge);
+
+export interface AppearanceBridge {
+  /** Makes the window's title bar and menus match the app. */
+  set: (appearance: 'dark' | 'light') => void;
+}
+
+const appearanceBridge: AppearanceBridge = {
+  set: (appearance) => ipcRenderer.send('appearance:set', appearance),
+};
+
+contextBridge.exposeInMainWorld('appearance', appearanceBridge);
