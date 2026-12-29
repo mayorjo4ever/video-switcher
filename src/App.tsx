@@ -5,6 +5,7 @@ import { OverlayRow } from './components/OverlayRow';
 import { OutputPreview } from './components/OutputPreview';
 import { RecordControls } from './components/RecordControls';
 import { LivestreamControls } from './components/LivestreamControls';
+import { AppearanceToggle } from './components/AppearanceToggle';
 import { useAudioEngine } from './lib/useAudioEngine';
 import { useAppWindowSources } from './lib/useAppWindowSources';
 import type { Compositor } from './lib/compositor';
@@ -27,6 +28,7 @@ export default function App() {
       <header className="app__header">
         <h1>Video Switcher &amp; Recorder</h1>
         <div className="app__header-actions">
+          <AppearanceToggle />
           <LivestreamControls compositor={compositor} />
           <RecordControls compositor={compositor} />
         </div>

@@ -1,4 +1,4 @@
-import type { PairingBridge, RecordingBridge, LivestreamBridge, LibraryBridge, WindowCaptureBridge } from './preload';
+import type { PairingBridge, RecordingBridge, LivestreamBridge, LibraryBridge, WindowCaptureBridge, AppearanceBridge } from './preload';
 
 declare global {
   interface Window {
@@ -7,6 +7,7 @@ declare global {
     livestream: LivestreamBridge;
     library: LibraryBridge;
     windowCapture: WindowCaptureBridge;
+    appearance: AppearanceBridge;
   }
 }
 

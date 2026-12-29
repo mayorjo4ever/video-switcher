@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, desktopCapturer, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, desktopCapturer, nativeTheme, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import started from 'electron-squirrel-startup';
@@ -168,6 +168,13 @@ ipcMain.handle('window-capture:list', async () => {
     thumbnailSize: { width: 0, height: 0 },
   });
   return sources.map((s) => ({ id: s.id, name: s.name }));
+});
+
+// --- Light / dark mode -----------------------------------------------------
+// The renderer remembers the choice; this makes the title bar and menus match.
+
+ipcMain.on('appearance:set', (_event, appearance: unknown) => {
+  nativeTheme.themeSource = appearance === 'light' ? 'light' : 'dark';
 });
 
 // This method will be called when Electron has finished
