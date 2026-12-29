@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { WindowCaptureSource } from '../preload';
 import { useSwitcherStore } from '../store/useSwitcherStore';
 
 interface WindowPickerModalProps {
@@ -6,18 +7,44 @@ interface WindowPickerModalProps {
 }
 
 export function WindowPickerModal({ onClose }: WindowPickerModalProps) {
-  const [windows, setWindows] = useState<{ id: string; name: string }[]>([]);
+  const [windows, setWindows] = useState<WindowCaptureSource[]>([]);
   const [loading, setLoading] = useState(true);
   const upsertSource = useSwitcherStore((s) => s.upsertSource);
 
+  // Keep the list fresh, so a window opened after this one still shows up.
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    let closed = false;
+    const load = async () => {
+      try {
+        const found = await window.windowCapture.listAll();
+        if (!closed) setWindows(found);
+      } catch {
+        // Keep the last list and try again.
+      }
+      if (closed) return;
+      setLoading(false);
+      timer = setTimeout(load, 3000);
+    };
+    // Show the open ones at once; the full list takes a moment longer.
     window.windowCapture
       .listSources()
-      .then(setWindows)
-      .finally(() => setLoading(false));
+      .then((open) => {
+        if (!closed && open.length > 0) {
+          setWindows((all) => (all.length > 0 ? all : open));
+          setLoading(false);
+        }
+      })
+      .catch(() => {})
+      .finally(load);
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
   }, []);
 
-  const pick = (win: { id: string; name: string }) => {
+  const pick = async (win: WindowCaptureSource) => {
+    if (win.minimised) await window.windowCapture.restore(win.id).catch(() => {});
     upsertSource({
       id: `window-manual-${win.id}`,
       kind: 'window',
@@ -38,12 +65,13 @@ export function WindowPickerModal({ onClose }: WindowPickerModalProps) {
         </div>
 
         <p className="pairing-modal__hint">
-          Pick any open window to capture as a video source - useful for OBH Presenter or any other app.
+          Pick any open window to capture as a video source - useful for OBH Presenter or any other app. Keep the window open:
+          you can put other windows in front of it, but a minimised window has no picture.
         </p>
 
         {loading && <p className="library-modal__empty-note">Loading windows…</p>}
         {!loading && windows.length === 0 && (
-          <p className="library-modal__empty-note">No windows found.</p>
+          <p className="library-modal__empty-note">No other windows are open. Open the app you want to show, and it will appear here.</p>
         )}
 
         <ul className="library-modal__results" style={{ width: '100%', maxHeight: 280 }}>
@@ -51,6 +79,7 @@ export function WindowPickerModal({ onClose }: WindowPickerModalProps) {
             <li key={win.id}>
               <button className="library-modal__result" onClick={() => pick(win)}>
                 {win.name}
+                {win.minimised && ' (minimised, opens when you pick it)'}
               </button>
             </li>
           ))}

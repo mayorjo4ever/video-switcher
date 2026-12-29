@@ -1,5 +1,6 @@
 // Opens the packaged app and drives it over the DevTools protocol: the window
-// must render, pairing must start, and a short recording must end up as an MP4
+// must render, other apps' windows must be capturable (minimised ones too),
+// pairing must start, and a short recording must end up as an MP4
 // (which proves the bundled FFmpeg runs).
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync, writeFileSync } from 'node:fs';
@@ -70,6 +71,32 @@ try {
 
   const { data } = await send('Page.captureScreenshot');
   writeFileSync(screenshot, Buffer.from(data, 'base64'));
+
+  const windows = await run('window.windowCapture.listAll()');
+  console.log('Windows found:', JSON.stringify(windows));
+  for (const [name, minimised] of [['Only Believe — Projector', false], ['Test minimised', true]]) {
+    const win = windows.find((w) => w.name === name);
+    if (!win) throw new Error(`Did not find the window "${name}"`);
+    // The first check opens the minimised window, so the second finds it open.
+    if (!minimised && win.minimised) throw new Error(`"${name}" is not minimised`);
+    const colour = await run(`(async () => {
+      if (${Boolean(win.minimised)}) await window.windowCapture.restore('${win.id}');
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: {
+        chromeMediaSource: 'desktop', chromeMediaSourceId: '${win.id}' } } });
+      const video = document.createElement('video');
+      video.muted = true; video.srcObject = stream;
+      await video.play();
+      await new Promise((r) => setTimeout(r, 2000));
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0);
+      stream.getTracks().forEach((t) => t.stop());
+      return [...ctx.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data].slice(0, 3);
+    })()`);
+    console.log(`Captured "${name}", minimised: ${Boolean(win.minimised)}, middle colour:`, colour);
+    if (colour[0] < 200 || colour[1] > 60) throw new Error(`"${name}" was not captured`);
+  }
 
   const pairing = await run('window.pairing.start()');
   if (!pairing.code) throw new Error('Pairing did not start');
