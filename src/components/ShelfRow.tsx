@@ -11,7 +11,7 @@ export function ShelfRow({ title, children, actions }: ShelfRowProps) {
     <div className="shelf-row">
       <div className="shelf-row__label">
         <span>{title}</span>
-        {actions}
+        <div className="shelf-row__actions">{actions}</div>
       </div>
       <div className="shelf-row__tiles">{children}</div>
     </div>

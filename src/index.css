@@ -862,6 +862,27 @@ body {
   z-index: 2;
 }
 
+.shelf-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.layer-controls__panel {
+  width: 480px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 16px;
+}
+
+.shelf-tile--video {
+  padding-top: 26px;
+}
+
+.shelf-tile__layer-toggle {
+  left: 38px;
+}
+
 .shelf-tile__pip-toggle--active {
   border-color: #7c3aed;
   background: var(--pip-active-bg);
