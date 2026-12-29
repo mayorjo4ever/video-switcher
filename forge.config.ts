@@ -10,6 +10,8 @@ import ffmpegPath from 'ffmpeg-static';
 
 const config: ForgeConfig = {
   packagerConfig: {
+    // What people see: the exe, the shortcut and the installer.
+    name: 'Video Switcher',
     asar: true,
     // Vite bundles main/preload/renderer into single JS files and never
     // copies node_modules into the package, so a raw binary like ffmpeg
@@ -19,8 +21,15 @@ const config: ForgeConfig = {
   },
   rebuildConfig: {},
   makers: [
-    new MakerSquirrel({}),
-    new MakerZIP({}, ['darwin']),
+    new MakerSquirrel({
+      title: 'Video Switcher',
+      authors: 'Isaac Mayowa',
+      description: 'Live video switcher and recorder',
+      setupExe: 'Video Switcher Setup.exe',
+      noMsi: true,
+    }),
+    // On Windows the zip runs without installing.
+    new MakerZIP({}, ['darwin', 'win32']),
     new MakerRpm({}),
     new MakerDeb({}),
   ],
