@@ -180,7 +180,8 @@ export class SignalingServer {
           if (!joinedCode) return;
 
           const session = this.sessions.get(joinedCode);
-          if (session) {
+          // Skip if the phone already reconnected on a newer socket.
+          if (session && session.senderSocket === socket) {
             session.senderSocket = null;
             session.onRelayToRenderer?.({ type: 'peer-left' });
           }
@@ -217,6 +218,7 @@ export class SignalingServer {
 
   closeSession(code: string): void {
     const session = this.sessions.get(code);
+    this.sendToSender(code, { type: 'peer-left' });
     session?.senderSocket?.close();
     this.sessions.delete(code);
     console.log(`[SignalingServer] 🗑️ Session Closed: ${code}`);

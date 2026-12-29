@@ -1,55 +1,64 @@
 /**
- * Owns the currently active audio input stream. Kept separate from video
- * on purpose - source switching and level metering both need to happen
- * independently of whatever camera is live.
+ * Owns the audio side of the output. All inputs are routed through one
+ * AudioContext into a single output track that exists for the life of the
+ * app, so switching microphones (or a phone reconnecting) in the middle of a
+ * recording or livestream changes what is heard without replacing the track
+ * the recorder is attached to.
  */
 export class AudioEngine {
-  private audioContext: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
+  private audioContext = new AudioContext();
+  private gain = this.audioContext.createGain();
+  private analyser = this.audioContext.createAnalyser();
+  private destination = this.audioContext.createMediaStreamDestination();
   private sourceNode: MediaStreamAudioSourceNode | null = null;
-  private currentStream: MediaStream | null = null;
+  private keepAliveEl: HTMLAudioElement | null = null;
   private levelRafId: number | null = null;
   private onLevel: ((level: number) => void) | null = null;
-  private muted = false;
-  private waveformBuffer: Uint8Array | null = null;
+  private waveformBuffer: Uint8Array<ArrayBuffer> | null = null;
+
+  constructor() {
+    this.analyser.fftSize = 512;
+    this.gain.connect(this.analyser);
+    this.gain.connect(this.destination);
+  }
 
   onLevelChange(cb: (level: number) => void): void {
     this.onLevel = cb;
   }
 
+  /** Does not take ownership: the caller stops the stream's tracks. */
   setStream(stream: MediaStream | null): void {
-    this.teardown();
-    this.currentStream = stream;
-    if (!stream) return;
+    this.disconnectSource();
+    if (!stream || stream.getAudioTracks().length === 0) return;
 
-    stream.getAudioTracks().forEach((t) => (t.enabled = !this.muted));
+    this.audioContext.resume().catch(() => {});
 
-    this.audioContext = new AudioContext();
-    this.analyser = this.audioContext.createAnalyser();
-    this.analyser.fftSize = 512;
+    // Chromium only pulls audio from a WebRTC stream while a media element
+    // is playing it; without this a phone's mic is silent in Web Audio.
+    this.keepAliveEl = new Audio();
+    this.keepAliveEl.muted = true;
+    this.keepAliveEl.srcObject = stream;
+    this.keepAliveEl.play().catch(() => {});
+
     this.sourceNode = this.audioContext.createMediaStreamSource(stream);
-    this.sourceNode.connect(this.analyser);
-
+    this.sourceNode.connect(this.gain);
     this.startLevelLoop();
   }
 
   setMuted(muted: boolean): void {
-    this.muted = muted;
-    this.currentStream?.getAudioTracks().forEach((t) => (t.enabled = !muted));
+    this.gain.gain.value = muted ? 0 : 1;
   }
 
-  /** The live audio track to attach to the composited output stream. */
-  getOutputTrack(): MediaStreamTrack | null {
-    return this.currentStream?.getAudioTracks()[0] ?? null;
+  /** The one audio track of the output stream. Silent when no input is set. */
+  getOutputTrack(): MediaStreamTrack {
+    return this.destination.stream.getAudioTracks()[0];
   }
 
   private startLevelLoop(): void {
-    if (!this.analyser) return;
     const data = new Uint8Array(this.analyser.frequencyBinCount);
     this.waveformBuffer = data;
 
     const tick = () => {
-      if (!this.analyser) return;
       this.analyser.getByteTimeDomainData(data);
       // RMS of the waveform, normalized to roughly 0-1.
       let sumSquares = 0;
@@ -74,24 +83,21 @@ export class AudioEngine {
     return this.waveformBuffer;
   }
 
-  private teardown(): void {
+  private disconnectSource(): void {
     if (this.levelRafId !== null) {
       cancelAnimationFrame(this.levelRafId);
       this.levelRafId = null;
     }
     this.sourceNode?.disconnect();
     this.sourceNode = null;
-    this.analyser = null;
+    if (this.keepAliveEl) this.keepAliveEl.srcObject = null;
+    this.keepAliveEl = null;
     this.waveformBuffer = null;
-    this.audioContext?.close().catch(() => {});
-    this.audioContext = null;
-    // Note: does NOT stop currentStream's tracks - caller owns stream lifecycle
-    // (same convention as stopStream() in localSources.ts).
-    this.currentStream = null;
   }
 
   dispose(): void {
-    this.teardown();
+    this.disconnectSource();
     this.onLevel = null;
+    this.audioContext.close().catch(() => {});
   }
 }

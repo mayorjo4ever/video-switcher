@@ -18,6 +18,9 @@ export interface VideoSource {
   kind: SourceKind;
   label: string;
   connected: boolean;
+  /** Goes up each time a phone (re)connects with a new stream under the same
+   * id, so consumers know to pick the new stream up. */
+  epoch?: number;
 }
 
 /** Mirrors VideoSource but kept as its own type - audio is selected and
@@ -27,9 +30,16 @@ export interface AudioSource {
   kind: SourceKind;
   label: string;
   connected: boolean;
+  epoch?: number;
 }
 
+/** 'text' is a caption box (verses, lyrics). 'title' is a full-width frame
+ * along the bottom: `reference` is the title and `lines` the information
+ * under it. */
+export type OverlayLayout = 'text' | 'title';
+
 export interface OverlayState {
+  layout?: OverlayLayout;
   visible: boolean;
   lines: string[]; // current lines of text to render (e.g. hymn/verse line-split)
   reference?: string; // e.g. "John 14:14" or "Hymn 203 - Verse 2"
@@ -39,6 +49,7 @@ export interface OverlayState {
  * it live. This is what OBH Presenter's hymn/Bible picker will populate. */
 export interface OverlayPreset {
   id: string;
+  layout?: OverlayLayout;
   reference?: string;
   lines: string[];
 }
@@ -77,6 +88,8 @@ interface SwitcherState {
 
   addOverlayPreset: (preset: OverlayPreset) => void;
   removeOverlayPreset: (id: string) => void;
+  /** Saves an edited card; if it is on air the output changes with it. */
+  updateOverlayPreset: (preset: OverlayPreset) => void;
   /** Clicking an already-active preset hides it; clicking another shows it
    * and replaces whatever was showing (like clicking a different clip in a
    * playout row). */
@@ -94,6 +107,32 @@ interface SwitcherState {
   togglePipSource: (sourceId: string) => void;
 }
 
+const SAVED_OVERLAYS_KEY = 'switcher.overlays.v1';
+
+/** Text cards and the chosen theme are kept between runs of the app. */
+function loadSavedOverlays(): { presets: OverlayPreset[]; themeId: string } {
+  try {
+    const data = JSON.parse(localStorage.getItem(SAVED_OVERLAYS_KEY) ?? '{}');
+    return {
+      presets: Array.isArray(data.presets) ? data.presets : [],
+      themeId: typeof data.themeId === 'string' ? data.themeId : DEFAULT_THEME_ID,
+    };
+  } catch {
+    return { presets: [], themeId: DEFAULT_THEME_ID };
+  }
+}
+
+function overlayFromPreset(preset: OverlayPreset): OverlayState {
+  return {
+    visible: true,
+    layout: preset.layout,
+    lines: preset.lines,
+    reference: preset.reference,
+  };
+}
+
+const saved = loadSavedOverlays();
+
 export const useSwitcherStore = create<SwitcherState>((set, get) => ({
   sources: [],
   activeSourceId: null,
@@ -107,9 +146,9 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
     visible: false,
     lines: [],
   },
-  overlayPresets: [],
+  overlayPresets: saved.presets,
   activeOverlayPresetId: null,
-  activeThemeId: DEFAULT_THEME_ID,
+  activeThemeId: saved.themeId,
 
   pip: {
     enabled: false,
@@ -119,7 +158,14 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
     position: 'bottom-right',
   },
 
-  setSources: (sources) => set({ sources }),
+  setSources: (sources) =>
+    set((state) => ({
+      sources,
+      // An unplugged camera must not stay marked LIVE with a frozen frame.
+      activeSourceId: sources.some((s) => s.id === state.activeSourceId)
+        ? state.activeSourceId
+        : null,
+    })),
 
   upsertSource: (source) =>
     set((state) => {
@@ -131,7 +177,8 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
       if (
         existing.kind === source.kind &&
         existing.label === source.label &&
-        existing.connected === source.connected
+        existing.connected === source.connected &&
+        existing.epoch === source.epoch
       ) {
         return state; // no-op: nothing actually changed, don't create a new array
       }
@@ -144,11 +191,18 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
     set((state) => ({
       sources: state.sources.filter((s) => s.id !== id),
       activeSourceId: state.activeSourceId === id ? null : state.activeSourceId,
+      pip: state.pip.sourceId === id ? { ...state.pip, enabled: false, sourceId: null } : state.pip,
     })),
 
   setActiveSource: (id) => set({ activeSourceId: id }),
 
-  setAudioSources: (audioSources) => set({ audioSources }),
+  setAudioSources: (audioSources) =>
+    set((state) => ({
+      audioSources,
+      activeAudioSourceId: audioSources.some((s) => s.id === state.activeAudioSourceId)
+        ? state.activeAudioSourceId
+        : null,
+    })),
 
   upsertAudioSource: (source) =>
     set((state) => {
@@ -160,7 +214,8 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
       if (
         existing.kind === source.kind &&
         existing.label === source.label &&
-        existing.connected === source.connected
+        existing.connected === source.connected &&
+        existing.epoch === source.epoch
       ) {
         return state;
       }
@@ -182,7 +237,10 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
   setAudioMuted: (audioMuted) => set({ audioMuted }),
 
   setOverlay: (overlay) =>
-    set((state) => ({ overlay: { ...state.overlay, ...overlay } })),
+    set((state) => ({
+      overlay: { ...state.overlay, ...overlay },
+      activeOverlayPresetId: null, // no longer showing a saved card
+    })),
 
   clearOverlay: () =>
     set((state) => ({
@@ -192,6 +250,13 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
 
   addOverlayPreset: (preset) =>
     set((state) => ({ overlayPresets: [...state.overlayPresets, preset] })),
+
+  updateOverlayPreset: (preset) =>
+    set((state) => ({
+      overlayPresets: state.overlayPresets.map((p) => (p.id === preset.id ? preset : p)),
+      overlay:
+        state.activeOverlayPresetId === preset.id ? overlayFromPreset(preset) : state.overlay,
+    })),
 
   removeOverlayPreset: (id) =>
     set((state) => {
@@ -222,7 +287,7 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
 
     set({
       activeOverlayPresetId: id,
-      overlay: { visible: true, lines: preset.lines, reference: preset.reference },
+      overlay: overlayFromPreset(preset),
     });
   },
 
@@ -248,3 +313,13 @@ export const useSwitcherStore = create<SwitcherState>((set, get) => ({
     }
   },
 }));
+
+useSwitcherStore.subscribe((state, prev) => {
+  if (state.overlayPresets === prev.overlayPresets && state.activeThemeId === prev.activeThemeId) {
+    return;
+  }
+  localStorage.setItem(
+    SAVED_OVERLAYS_KEY,
+    JSON.stringify({ presets: state.overlayPresets, themeId: state.activeThemeId }),
+  );
+});

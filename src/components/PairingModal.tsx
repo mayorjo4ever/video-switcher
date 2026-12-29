@@ -1,12 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { useSwitcherStore } from '../store/useSwitcherStore';
-import {
-  NetworkReceiver,
-  type NetworkConnectionStatus,
-  type WebRTCDiagnostics,
-} from '../lib/networkReceiver';
-import { registerNetworkStream, unregisterNetworkStream } from '../lib/networkStreamRegistry';
+import type { NetworkConnectionStatus, WebRTCDiagnostics } from '../lib/networkReceiver';
+import { startPhonePairing } from '../lib/phoneSessions';
 
 interface PairingModalProps {
   onClose: () => void;
@@ -16,8 +11,8 @@ const STATUS_LABEL: Record<NetworkConnectionStatus, string> = {
   idle: 'Idle',
   'waiting-for-phone': 'Waiting for phone to scan…',
   negotiating: 'Connecting…',
-  connected: 'Connected',
-  disconnected: 'Disconnected',
+  connected: 'Connected. You can close this window.',
+  reconnecting: 'Connection dropped, waiting for the phone…',
   error: 'Connection error',
 };
 
@@ -28,51 +23,29 @@ export function PairingModal({ onClose }: PairingModalProps) {
   const [sessionInfo, setSessionInfo] = useState<{ ip: string | null; port: number; code: string } | null>(
     null,
   );
-  const receiverRef = useRef<NetworkReceiver | null>(null);
-  const sourceIdRef = useRef<string | null>(null);
-
-  const upsertSource = useSwitcherStore((s) => s.upsertSource);
-  const upsertAudioSource = useSwitcherStore((s) => s.upsertAudioSource);
-  const removeSource = useSwitcherStore((s) => s.removeSource);
-  const removeAudioSource = useSwitcherStore((s) => s.removeAudioSource);
+  const [startError, setStartError] = useState<string | null>(null);
 
   useEffect(() => {
-    const receiver = new NetworkReceiver();
-    receiverRef.current = receiver;
-    receiver.onStatusChange(setStatus);
-    receiver.onDiagnostics(setDiag);
+    let closed = false;
+    const attempt = startPhonePairing({ onStatus: setStatus, onDiagnostics: setDiag });
 
-    receiver.onStreamReady((stream) => {
-      const id = sourceIdRef.current;
-      if (!id) return;
-      registerNetworkStream(id, stream);
-      upsertSource({ id, kind: 'network', label: 'Phone (Wi-Fi)', connected: true });
-      if (stream.getAudioTracks().length > 0) {
-        upsertAudioSource({ id, kind: 'network', label: 'Phone Mic (Wi-Fi)', connected: true });
-      }
-    });
+    attempt.info
+      .then(async (session) => {
+        const dataUrl = await QRCode.toDataURL(JSON.stringify(session), { margin: 1, width: 260 });
+        if (closed) return;
+        setSessionInfo(session);
+        setQrDataUrl(dataUrl);
+      })
+      .catch((err) => {
+        if (!closed) setStartError(err instanceof Error ? err.message : String(err));
+      });
 
-    receiver.onSessionEnded(() => {
-      const id = sourceIdRef.current;
-      if (!id) return;
-      unregisterNetworkStream(id);
-      removeSource(id);
-      removeAudioSource(id);
-    });
-
-    (async () => {
-      const session = await receiver.startPairing();
-      sourceIdRef.current = `phone-${session.code}`;
-      setSessionInfo(session);
-      const payload = JSON.stringify(session);
-      const dataUrl = await QRCode.toDataURL(payload, { margin: 1, width: 260 });
-      setQrDataUrl(dataUrl);
-    })();
-
+    // Closing this window only cancels a pairing that never connected; a
+    // connected phone keeps streaming.
     return () => {
-      receiver.stop();
+      closed = true;
+      attempt.detach();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
@@ -109,6 +82,8 @@ export function PairingModal({ onClose }: PairingModalProps) {
             {sessionInfo.ip ?? 'No IP detected'}:{sessionInfo.port} · code {sessionInfo.code}
           </p>
         )}
+
+        {startError && <p className="pairing-modal__error">Could not start pairing: {startError}</p>}
 
         {sessionInfo && !sessionInfo.ip && (
           <p className="pairing-modal__error">

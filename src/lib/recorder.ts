@@ -1,37 +1,56 @@
+/** H.264 first: it can go into an MP4 as it is, and Windows can usually
+ * encode it on the graphics chip. The others are fallbacks. */
+const MIME_TYPES = [
+  'video/webm;codecs=h264,opus',
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+];
+
 /**
- * Wraps MediaRecorder around the compositor's output stream. This handles
- * local file recording; RTMP livestreaming will pipe the same output
- * stream to a bundled FFmpeg process instead (separate module, added when
- * we wire up livestreaming).
+ * Records the compositor's output stream. Each piece is handed to the main
+ * process, which writes it to disk straight away.
  */
 export class OutputRecorder {
   private recorder: MediaRecorder | null = null;
-  private chunks: Blob[] = [];
+  private stream: MediaStream | null = null;
+  /** Keeps the pieces in order; rejects if one could not be written. */
+  private writes: Promise<void> = Promise.resolve();
 
-  start(stream: MediaStream, mimeType = 'video/webm;codecs=vp9,opus'): void {
-    this.chunks = [];
-    this.recorder = new MediaRecorder(stream, { mimeType });
-    this.recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) this.chunks.push(e.data);
+  /** `onFailure` fires if recording breaks by itself (disk full, encoder). */
+  async start(stream: MediaStream, onFailure: (err: Error) => void): Promise<void> {
+    const mimeType = MIME_TYPES.find((t) => MediaRecorder.isTypeSupported(t));
+    const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
+    // Opens the file; nothing is recorded if that fails.
+    await window.recording.start();
+    this.stream = stream;
+    this.recorder = recorder;
+
+    recorder.ondataavailable = (e) => {
+      if (e.data.size === 0) return;
+      this.writes = this.writes.then(async () =>
+        window.recording.sendChunk(await e.data.arrayBuffer()),
+      );
+      this.writes.catch((err) => onFailure(err));
     };
-    this.recorder.start(1000); // 1s timeslice so we get incremental chunks
+    recorder.onerror = (e) => onFailure((e as ErrorEvent).error ?? new Error('Recording failed'));
+    recorder.start(1000);
   }
 
-  stop(): Promise<Blob> {
-    return new Promise((resolve, reject) => {
-      if (!this.recorder) {
-        reject(new Error('Recorder was not started'));
-        return;
-      }
-      this.recorder.onstop = () => {
-        const blob = new Blob(this.chunks, { type: 'video/webm' });
-        resolve(blob);
-      };
-      this.recorder.stop();
-    });
-  }
-
-  get isRecording(): boolean {
-    return this.recorder?.state === 'recording';
+  /** Resolves with the path of the saved file. */
+  async stop(): Promise<string> {
+    const recorder = this.recorder;
+    if (recorder && recorder.state !== 'inactive') {
+      await new Promise<void>((resolve) => {
+        recorder.onstop = () => resolve();
+        recorder.stop();
+      });
+    }
+    this.recorder = null;
+    // Only the canvas capture is ours to stop; the audio track is shared.
+    this.stream?.getVideoTracks().forEach((t) => t.stop());
+    this.stream = null;
+    // Even after a failed write, save what did reach the disk.
+    await this.writes.catch(() => {});
+    return window.recording.stop();
   }
 }

@@ -32,6 +32,23 @@ const pairingBridge: PairingBridge = {
 
 contextBridge.exposeInMainWorld('pairing', pairingBridge);
 
+export interface RecordingBridge {
+  start: () => Promise<void>;
+  sendChunk: (chunk: ArrayBuffer) => Promise<void>;
+  /** Finishes the file and resolves with where it was saved. */
+  stop: () => Promise<string>;
+  revealLast: () => void;
+}
+
+const recordingBridge: RecordingBridge = {
+  start: () => ipcRenderer.invoke('recording:start'),
+  sendChunk: (chunk) => ipcRenderer.invoke('recording:chunk', chunk),
+  stop: () => ipcRenderer.invoke('recording:stop'),
+  revealLast: () => ipcRenderer.send('recording:reveal'),
+};
+
+contextBridge.exposeInMainWorld('recording', recordingBridge);
+
 export type LivestreamStatus = 'idle' | 'starting' | 'live' | 'stopped' | 'error';
 
 export interface LivestreamStatusMessage {

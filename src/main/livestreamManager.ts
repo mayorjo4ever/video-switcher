@@ -1,15 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import path from 'node:path';
-import { app } from 'electron';
-import ffmpegPathDev from 'ffmpeg-static';
-
-// In dev, ffmpeg-static's resolved node_modules path is correct as-is.
-// Once packaged, that binary ships via extraResource (see forge.config.ts)
-// since Vite bundles JS only and never copies node_modules - so it lands
-// directly in process.resourcesPath instead, under its own basename.
-const ffmpegPath = app.isPackaged
-  ? path.join(process.resourcesPath, path.basename(ffmpegPathDev ?? 'ffmpeg'))
-  : ffmpegPathDev;
+import { ffmpegPath } from './ffmpegPath';
 
 export type LivestreamStatus = 'idle' | 'starting' | 'live' | 'stopped' | 'error';
 
@@ -38,10 +28,6 @@ export class LivestreamManager {
       this.emit({ status: 'error', message: 'A stream is already running' });
       return;
     }
-    if (!ffmpegPath) {
-      this.emit({ status: 'error', message: 'FFmpeg binary not found' });
-      return;
-    }
 
     this.emit({ status: 'starting' });
 
@@ -64,6 +50,10 @@ export class LivestreamManager {
 
     const ffmpeg = spawn(ffmpegPath, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.ffmpeg = ffmpeg;
+
+    // If the connection drops while a chunk is being written, the pipe errors
+    // too. Unhandled, that would take the whole app down; 'exit' reports it.
+    ffmpeg.stdin.on('error', (err) => console.warn('[ffmpeg] stdin:', err.message));
 
     let sawKeyframeProgress = false;
 

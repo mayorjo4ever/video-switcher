@@ -47,7 +47,7 @@ export function ContentLibraryModal({ onClose }: ContentLibraryModalProps) {
   );
 
   const showSlide = (slide: OverlaySlide) => {
-    setOverlay({ visible: true, lines: slide.lines, reference: slide.reference });
+    setOverlay({ visible: true, layout: 'text', lines: slide.lines, reference: slide.reference });
   };
 
   const pickHymn = (hymn: Hymn) => {
