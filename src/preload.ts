@@ -2,6 +2,7 @@
 // https://www.electronjs.org/docs/latest/tutorial/process-model#preload-scripts
 import { contextBridge, ipcRenderer } from 'electron';
 import type { SignalMessage } from './lib/signalTypes';
+import type { EditorVideo, ExportClip } from './lib/editor/types';
 
 export interface PairingSession {
   ip: string | null;
@@ -48,6 +49,43 @@ const recordingBridge: RecordingBridge = {
 };
 
 contextBridge.exposeInMainWorld('recording', recordingBridge);
+
+export interface OpenedVideos {
+  videos: EditorVideo[];
+  /** Names of the files that could not be opened. */
+  failed: string[];
+}
+
+export interface EditorBridge {
+  /** Lets the user pick videos from the computer. */
+  addVideos: () => Promise<OpenedVideos>;
+  addLastRecording: () => Promise<OpenedVideos>;
+  /** Makes a copy the player can show, served at `/preview`. */
+  makePreview: (id: string) => Promise<void>;
+  thumbnail: (id: string, time: number) => Promise<string>;
+  /** Asks where to save; resolves with the path, or null if the user backs out. */
+  exportVideo: (clips: ExportClip[]) => Promise<string | null>;
+  cancelExport: () => void;
+  onProgress: (cb: (fraction: number) => void) => () => void;
+  revealExport: () => void;
+}
+
+const editorBridge: EditorBridge = {
+  addVideos: () => ipcRenderer.invoke('editor:add-videos'),
+  addLastRecording: () => ipcRenderer.invoke('editor:add-last-recording'),
+  makePreview: (id) => ipcRenderer.invoke('editor:make-preview', id),
+  thumbnail: (id, time) => ipcRenderer.invoke('editor:thumbnail', id, time),
+  exportVideo: (clips) => ipcRenderer.invoke('editor:export', clips),
+  cancelExport: () => ipcRenderer.send('editor:cancel-export'),
+  onProgress: (cb) => {
+    const listener = (_event: unknown, fraction: number) => cb(fraction);
+    ipcRenderer.on('editor:progress', listener);
+    return () => ipcRenderer.removeListener('editor:progress', listener);
+  },
+  revealExport: () => ipcRenderer.send('editor:reveal'),
+};
+
+contextBridge.exposeInMainWorld('editor', editorBridge);
 
 export type LivestreamStatus = 'idle' | 'starting' | 'live' | 'stopped' | 'error';
 

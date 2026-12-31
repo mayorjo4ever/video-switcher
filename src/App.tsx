@@ -5,6 +5,8 @@ import { OverlayRow } from './components/OverlayRow';
 import { OutputPreview } from './components/OutputPreview';
 import { RecordControls } from './components/RecordControls';
 import { LivestreamControls } from './components/LivestreamControls';
+import { VideoEditor } from './components/VideoEditor';
+import { useEditorStore } from './store/useEditorStore';
 import { AppearanceToggle } from './components/AppearanceToggle';
 import { useAudioEngine } from './lib/useAudioEngine';
 import { useAppWindowSources } from './lib/useAppWindowSources';
@@ -12,6 +14,8 @@ import type { Compositor } from './lib/compositor';
 
 export default function App() {
   const [compositor, setCompositor] = useState<Compositor | null>(null);
+  const editorOpen = useEditorStore((s) => s.open);
+  const openEditor = useEditorStore((s) => s.setOpen);
 
   // Feeds the active mic's audio track into the compositor's output stream,
   // independent of whichever camera/video source is currently live, and
@@ -29,6 +33,9 @@ export default function App() {
         <h1>Video Switcher &amp; Recorder</h1>
         <div className="app__header-actions">
           <AppearanceToggle />
+          <button className="livestream-controls__toggle" onClick={() => openEditor(true)}>
+            ✂ Edit videos
+          </button>
           <LivestreamControls compositor={compositor} />
           <RecordControls compositor={compositor} />
         </div>
@@ -43,6 +50,9 @@ export default function App() {
         <AudioSourceRow engine={audioEngine} />
         <OverlayRow />
       </div>
+
+      {/* On top of the switcher, which keeps running underneath. */}
+      {editorOpen && <VideoEditor />}
     </div>
   );
 }

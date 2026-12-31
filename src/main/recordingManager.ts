@@ -1,27 +1,19 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
-import { ffmpegPath } from './ffmpegPath';
+import { runFfmpeg } from './ffmpeg';
 
-function timestamp(): string {
+export function timestamp(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
 }
 
-function runFfmpeg(args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
-    let log = '';
-    proc.stderr.on('data', (d: Buffer) => {
-      log = (log + d.toString()).slice(-2000);
-    });
-    proc.on('error', reject);
-    proc.on('exit', (code) =>
-      code === 0 ? resolve() : reject(new Error(`FFmpeg exited with code ${code}: ${log}`)),
-    );
-  });
+/** Where recordings and edited videos are kept. */
+export async function videosFolder(): Promise<string> {
+  const dir = path.join(app.getPath('videos'), 'Video Switcher');
+  await fs.mkdir(dir, { recursive: true });
+  return dir;
 }
 
 /**
@@ -42,8 +34,7 @@ export class RecordingManager {
 
   async start(): Promise<void> {
     if (this.isRecording) throw new Error('A recording is already running');
-    const dir = path.join(app.getPath('videos'), 'Video Switcher');
-    await fs.mkdir(dir, { recursive: true });
+    const dir = await videosFolder();
     this.rawPath = path.join(dir, `Recording ${timestamp()}.webm`);
     this.file = await fs.open(this.rawPath, 'wx');
   }

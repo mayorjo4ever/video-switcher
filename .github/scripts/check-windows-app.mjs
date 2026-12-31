@@ -1,7 +1,7 @@
 // Opens the packaged app and drives it over the DevTools protocol: the window
 // must render, other apps' windows must be capturable (minimised ones too),
 // pairing must start, and a short recording must end up as an MP4
-// (which proves the bundled FFmpeg runs).
+// (which proves the bundled FFmpeg runs) that the video editor can open.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -139,6 +139,25 @@ try {
   if (!saved.endsWith('.mp4')) throw new Error(`FFmpeg did not run: saved ${saved}`);
   if (statSync(saved).size < 1000) throw new Error('The recording is empty');
   console.log('Recorded', saved, statSync(saved).size, 'bytes');
+
+  // The editor must be able to open and show that recording.
+  const edited = await run(`(async () => {
+    const { videos: [video] } = await window.editor.addLastRecording();
+    const player = document.createElement('video');
+    player.src = 'switcher-video://' + video.id + '/original';
+    await new Promise((resolve, reject) => {
+      player.onloadeddata = resolve;
+      player.onerror = () => reject(new Error(player.error.message));
+    });
+    player.currentTime = 1;
+    await new Promise((resolve) => { player.onseeked = resolve; });
+    const picture = await window.editor.thumbnail(video.id, 1);
+    return { ...video, shown: player.videoWidth, at: player.currentTime, picture: picture.length };
+  })()`);
+  console.log('Opened in the editor:', JSON.stringify(edited));
+  if (edited.shown !== 640 || edited.at !== 1 || edited.picture < 500) {
+    throw new Error('The editor did not open the recording');
+  }
   ws.close();
 } finally {
   spawnSync('taskkill', ['/pid', String(app.pid), '/t', '/f']);

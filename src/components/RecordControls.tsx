@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { OutputRecorder } from '../lib/recorder';
+import { useEditorStore } from '../store/useEditorStore';
 import type { Compositor } from '../lib/compositor';
 
 interface RecordControlsProps {
@@ -65,13 +66,16 @@ export function RecordControls({ compositor }: RecordControlsProps) {
     <div className="record-controls">
       {error && <span className="record-controls__error">{error}</span>}
       {savedPath && (
-        <button
-          className="record-controls__saved"
-          title={savedPath}
-          onClick={() => window.recording.revealLast()}
-        >
-          Saved · Show in folder
-        </button>
+        <>
+          <button
+            className="record-controls__saved"
+            title={savedPath}
+            onClick={() => window.recording.revealLast()}
+          >
+            Saved · Show in folder
+          </button>
+          <button onClick={() => useEditorStore.getState().addLastRecording()}>✂ Edit it</button>
+        </>
       )}
       {state === 'recording' ? (
         <button className="record-controls__stop" onClick={stop}>
