@@ -1,10 +1,11 @@
-import { app, BrowserWindow, ipcMain, dialog, desktopCapturer, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, dialog, nativeTheme, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import started from 'electron-squirrel-startup';
 import { SignalingServer, type SignalMessage } from './main/signalingServer';
 import { RecordingManager } from './main/recordingManager';
 import { LivestreamManager } from './main/livestreamManager';
+import { listAllWindows, listOpenWindows, restoreWindow } from './main/windowList';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -162,13 +163,11 @@ ipcMain.handle('library:read-file', async (_event, filePath: string) => {
 // windows opening/closing, and to let the user pick any other window
 // manually.
 
-ipcMain.handle('window-capture:list', async () => {
-  const sources = await desktopCapturer.getSources({
-    types: ['window'],
-    thumbnailSize: { width: 0, height: 0 },
-  });
-  return sources.map((s) => ({ id: s.id, name: s.name }));
-});
+ipcMain.handle('window-capture:list', () => listOpenWindows(mainWindow));
+
+ipcMain.handle('window-capture:list-all', () => listAllWindows(mainWindow));
+
+ipcMain.handle('window-capture:restore', (_event, id: string) => restoreWindow(id));
 
 // --- Light / dark mode -----------------------------------------------------
 // The renderer remembers the choice; this makes the title bar and menus match.

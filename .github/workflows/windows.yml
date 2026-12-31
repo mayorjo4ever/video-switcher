@@ -1,0 +1,68 @@
+name: Windows app
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # A higher number each time, so a new installer updates an older install.
+      - run: npm version "1.0.${{ github.run_number }}" --no-git-tag-version
+      - run: npm run make -- --platform=win32 --arch=x64
+      - name: Collect the files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory release | Out-Null
+          Copy-Item "out/make/squirrel.windows/x64/Video Switcher Setup.exe" release/
+          Copy-Item "out/make/zip/win32/x64/*.zip" "release/Video Switcher (no install).zip"
+          Get-ChildItem release | Format-Table Name, Length
+      - name: Open other windows for the app to find
+        shell: pwsh
+        run: |
+          foreach ($w in @(@('Only Believe — Projector', 'Normal'), @('Test minimised', 'Minimized'))) {
+            Start-Process powershell -ArgumentList "-ExecutionPolicy Bypass -File .github/scripts/test-window.ps1 -Title `"$($w[0])`" -State $($w[1])"
+          }
+      # Both ways of getting the app must open and record on a clean Windows.
+      - name: Install and open the app
+        shell: pwsh
+        run: |
+          Start-Process "release/Video Switcher Setup.exe" -ArgumentList "--silent" -Wait
+          $dir = "$env:LOCALAPPDATA\video_switcher"
+          Get-Content "$dir\*.log", "$env:LOCALAPPDATA\SquirrelTemp\*.log" -ErrorAction SilentlyContinue
+          # The installer opens the app itself; close that copy first.
+          Start-Sleep 5
+          Get-Process "Video Switcher" -ErrorAction SilentlyContinue | Stop-Process -Force
+          $exe = Get-ChildItem "$dir\app-*\Video Switcher.exe" | Select-Object -First 1
+          node .github/scripts/check-windows-app.mjs $exe.FullName installed.png
+      - name: Open the app without installing
+        shell: pwsh
+        run: |
+          Expand-Archive "release/Video Switcher (no install).zip" "$env:RUNNER_TEMP\portable"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\portable" -Recurse -Filter "Video Switcher.exe" | Select-Object -First 1
+          node .github/scripts/check-windows-app.mjs $exe.FullName portable.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: "*.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-switcher-windows
+          path: release/*
+          if-no-files-found: error

@@ -99,14 +99,21 @@ contextBridge.exposeInMainWorld('library', libraryBridge);
 export interface WindowCaptureSource {
   id: string;
   name: string;
+  /** Has to be opened with restore() before it can be captured. */
+  minimised?: boolean;
 }
 
 export interface WindowCaptureBridge {
   listSources: () => Promise<WindowCaptureSource[]>;
+  /** Slower, but includes minimised windows. */
+  listAll: () => Promise<WindowCaptureSource[]>;
+  restore: (id: string) => Promise<void>;
 }
 
 const windowCaptureBridge: WindowCaptureBridge = {
   listSources: () => ipcRenderer.invoke('window-capture:list'),
+  listAll: () => ipcRenderer.invoke('window-capture:list-all'),
+  restore: (id) => ipcRenderer.invoke('window-capture:restore', id),
 };
 
 contextBridge.exposeInMainWorld('windowCapture', windowCaptureBridge);
