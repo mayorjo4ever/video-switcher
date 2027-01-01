@@ -19,8 +19,8 @@ function isAutoMatch(windowName: string): boolean {
  * that looks like OBH Presenter as a video source (kind: 'window'), so it
  * shows up in the Video Sources row without the user manually picking it.
  * Removes the entry again if that window closes. Manually-added windows
- * (via the picker) are left alone here - this only manages auto-matched
- * ones, tracked by id prefix so the two don't collide.
+ * (via the picker) are never added or removed here, only marked as connected
+ * or not; the two are told apart by id prefix.
  *
  * The store id is derived from the window's title (slugified) rather than
  * the raw desktopCapturer id, and kept stable across polls even if the OS
@@ -47,6 +47,15 @@ export function useAppWindowSources(): void {
       } catch {
         return;
       }
+
+      // A window the person picked stays in the list when it is closed or
+      // minimised, so note whether there is anything to show. Only the middle
+      // part of a window id stays the same.
+      const openHandles = new Set(windows.map((w) => w.id.split(':')[1]));
+      useSwitcherStore
+        .getState()
+        .sources.filter((s) => s.id.startsWith('window-manual-'))
+        .forEach((s) => upsertSource({ ...s, connected: openHandles.has(s.id.split(':')[1]) }));
 
       const matched = windows.filter((w) => isAutoMatch(w.name));
       const matchedIds = new Set(matched.map((w) => `window-auto-${slugifyWindowName(w.name)}`));

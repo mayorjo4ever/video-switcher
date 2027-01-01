@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { VideoSourceRow } from './components/VideoSourceRow';
 import { AudioSourceRow } from './components/AudioSourceRow';
 import { OverlayRow } from './components/OverlayRow';
+import { SourceGrid } from './components/SourceGrid';
 import { OutputPreview } from './components/OutputPreview';
 import { RecordControls } from './components/RecordControls';
 import { LivestreamControls } from './components/LivestreamControls';
@@ -12,10 +13,17 @@ import { useAudioEngine } from './lib/useAudioEngine';
 import { useAppWindowSources } from './lib/useAppWindowSources';
 import type { Compositor } from './lib/compositor';
 
+const GRID_HIDDEN_KEY = 'switcher.sourceGridHidden.v1';
+
 export default function App() {
   const [compositor, setCompositor] = useState<Compositor | null>(null);
+  const [gridShown, setGridShown] = useState(() => localStorage.getItem(GRID_HIDDEN_KEY) !== 'yes');
   const editorOpen = useEditorStore((s) => s.open);
   const openEditor = useEditorStore((s) => s.setOpen);
+
+  useEffect(() => {
+    localStorage.setItem(GRID_HIDDEN_KEY, gridShown ? 'no' : 'yes');
+  }, [gridShown]);
 
   // Feeds the active mic's audio track into the compositor's output stream,
   // independent of whichever camera/video source is currently live, and
@@ -33,6 +41,13 @@ export default function App() {
         <h1>Video Switcher &amp; Recorder</h1>
         <div className="app__header-actions">
           <AppearanceToggle />
+          <button
+            className="livestream-controls__toggle"
+            aria-pressed={gridShown}
+            onClick={() => setGridShown((v) => !v)}
+          >
+            ▦ {gridShown ? 'Hide' : 'Show'} all sources
+          </button>
           <button className="livestream-controls__toggle" onClick={() => openEditor(true)}>
             ✂ Edit videos
           </button>
@@ -43,6 +58,7 @@ export default function App() {
 
       <div className="app__stage">
         <OutputPreview onCompositorReady={setCompositor} />
+        {gridShown && <SourceGrid />}
       </div>
 
       <div className="app__shelf">
