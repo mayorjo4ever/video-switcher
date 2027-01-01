@@ -1,21 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { useSwitcherStore } from '../store/useSwitcherStore';
-import { acquireSourceStream } from './acquireSourceStream';
-import { stopStream } from './localSources';
+import { subscribeToFeed } from './sourceFeeds';
 
 interface HeldSource {
-  el: HTMLVideoElement;
-  stream: MediaStream;
-  ownedByUs: boolean;
+  el: HTMLVideoElement | null;
+  unsubscribe: () => void;
 }
 
 const FIRST_FRAME_TIMEOUT_MS = 3000;
-
-function release(held: HeldSource | null): void {
-  if (!held) return;
-  held.el.srcObject = null;
-  if (held.ownedByUs) stopStream(held.stream);
-}
 
 /** Resolves once the element has a frame to draw, or after a timeout. */
 function waitForFirstFrame(el: HTMLVideoElement): Promise<void> {
@@ -54,43 +46,45 @@ export function useSourceElement(
 
   useEffect(() => {
     let cancelled = false;
+    let latest: MediaStream | null = null;
 
-    const swapTo = (next: HeldSource | null) => {
-      applyRef.current(next?.el ?? null);
-      release(heldRef.current);
+    const swapTo = (next: HeldSource) => {
+      const previous = heldRef.current;
       heldRef.current = next;
+      applyRef.current(next.el);
+      if (previous?.el) previous.el.srcObject = null;
+      if (previous && previous.unsubscribe !== next.unsubscribe) previous.unsubscribe();
     };
 
     const source = useSwitcherStore.getState().sources.find((s) => s.id === sourceId);
     if (!source) {
-      swapTo(null);
+      swapTo({ el: null, unsubscribe: () => {} });
       return;
     }
 
-    (async () => {
-      let next: HeldSource | null = null;
-      try {
-        const { stream, ownedByUs } = await acquireSourceStream(source);
-        if (stream) {
-          const el = document.createElement('video');
-          el.muted = true;
-          el.playsInline = true;
-          el.srcObject = stream;
-          next = { el, stream, ownedByUs };
-          if (!cancelled) {
-            el.play().catch(() => {});
-            await waitForFirstFrame(el);
-          }
+    const unsubscribe = subscribeToFeed(source, async (stream) => {
+      if (cancelled) return;
+      latest = stream;
+      let el: HTMLVideoElement | null = null;
+      if (stream) {
+        el = document.createElement('video');
+        el.muted = true;
+        el.playsInline = true;
+        el.srcObject = stream;
+        el.play().catch(() => {});
+        await waitForFirstFrame(el);
+        if (cancelled || latest !== stream) {
+          el.srcObject = null;
+          return;
         }
-      } catch (err) {
-        console.warn(`Could not open video source "${source.label}":`, err);
       }
-      if (cancelled) release(next);
-      else swapTo(next);
-    })();
+      swapTo({ el, unsubscribe });
+    });
 
     return () => {
       cancelled = true;
+      // If it is on screen it stays open until the next source replaces it.
+      if (heldRef.current?.unsubscribe !== unsubscribe) unsubscribe();
     };
   }, [sourceId, epoch]);
 }
